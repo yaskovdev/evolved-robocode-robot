@@ -32,7 +32,11 @@ tools/install-robocode.sh          # downloads Robocode 1.12.0 into robocode-hom
 ./gradlew :validation:run          # compares the simulator with the real Robocode
 ./gradlew :evolution:run --args="--population=1000 --battles=5 --rounds=5"
 ./gradlew :robot:deployRobot       # puts evolved.EvolvedRobot into robocode-home/robots
+tools/watch.sh [opponent] [genome] # deploys the robot and opens a battle in the Robocode GUI (default: sample.Tracker)
 ```
+
+To start Robocode by hand, run `./robocode.sh` from inside `robocode-home`: the script looks for `set_java_options.sh`
+in the current directory.
 
 Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
 `champions/best.genome`.
