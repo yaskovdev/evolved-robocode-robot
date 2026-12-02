@@ -1,5 +1,6 @@
 package evolved.evolution
 
+import evolved.brain.Brain
 import evolved.brain.BrainRobot
 import evolved.brain.Genome
 import evolved.simulator.Battle
@@ -48,7 +49,10 @@ class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>
     val turns = LongAdder()
 
     fun evaluate(genome: Genome, opponent: RobotEntry, seed: Long): Double {
-        val evolved = RobotEntry.of("evolved.EvolvedRobot", BrainRobot::class.java) { BrainRobot(genome) }
+        val evolved = RobotEntry.perBattle("evolved.EvolvedRobot", BrainRobot::class.java) {
+            val longTerm = DoubleArray(Brain.LONG_TERM)
+            ({ BrainRobot(genome, longTerm) })
+        }
         val listener = TurnListener { turns.increment() }
         val results = Battle(listOf(evolved, opponent), BattleRules(numRounds = rounds), seed, null, listener).run()
         val total = results.sumOf { it.score }

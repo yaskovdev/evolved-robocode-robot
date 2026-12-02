@@ -31,6 +31,17 @@ class RobotEntry(val name: String, private val forBattle: () -> RobotClass) {
             return RobotEntry(name) { robotClass }
         }
 
+        /**
+         * Like [of], but [forBattle] is called once per battle and returns the function that creates the robot for each
+         * round, so that the rounds of a battle can share state, like static fields do in Robocode.
+         */
+        @JvmStatic
+        fun <T : IBasicRobot> perBattle(name: String, type: Class<T>, forBattle: () -> () -> T): RobotEntry =
+            RobotEntry(name) {
+                val create = forBattle()
+                RobotClass(type) { create() }
+            }
+
         /** The robot with the given class name from a directory or jar of compiled robots. */
         @JvmStatic
         fun fromSource(source: RobotSource, className: String): RobotEntry {

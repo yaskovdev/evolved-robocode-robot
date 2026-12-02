@@ -5,7 +5,10 @@ firing) comes from evolution, starting from a blank slate.
 
 The robot is a small register machine (linear genetic programming) with one program per Robocode callback: the
 per-turn tick and the seven events a robot can receive. A program sees only raw values: memory cells, the values of the
-Robocode getters and the fields of the event being handled. It can only do arithmetic and call the Robocode setters.
+Robocode getters and the fields of the event being handled. It can only do arithmetic, compare, loop and call the
+Robocode setters. Its memory is 16 registers, which start from zero every round, and a long-term memory of 256 cells
+that is kept for the whole battle and addressed by computed indices (`LOAD`/`STORE`), enough to record a history. A
+loop (`BACK_IF_LESS`) jumps back while a comparison holds, at most 1024 instructions per callback.
 Nothing is pre-processed and no behaviour is hard-coded: the evolution has to discover what the values mean, what to
 remember and what to do.
 

@@ -98,11 +98,17 @@ public final class Genome {
                 final String a = source(p.code[base + 2], status, events[c], p.constants[i]);
                 final String b = source(p.code[base + 3], status, events[c], p.constants[i]);
                 final String text;
-                if (Op.writes(op)) {
+                if (op == Op.LOAD) {
+                    text = "m" + p.code[base + 1] + " = long[" + b + "]";
+                } else if (Op.writes(op)) {
                     text = "m" + p.code[base + 1] + " = " + Op.name(op).toLowerCase()
                             + "(" + (op <= Op.ATAN2 ? a + ", " : "") + b + ")";
                 } else if (op == Op.IF_LESS) {
                     text = "if (" + a + " < " + b + ")";
+                } else if (op == Op.BACK_IF_LESS) {
+                    text = "if (" + a + " < " + b + ") go back " + (p.code[base + 1] + 1);
+                } else if (op == Op.STORE) {
+                    text = "long[" + b + "] = " + a;
                 } else {
                     text = Op.name(op).toLowerCase() + "(" + b + ")";
                 }

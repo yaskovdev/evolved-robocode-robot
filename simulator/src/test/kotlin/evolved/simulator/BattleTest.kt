@@ -1,5 +1,6 @@
 package evolved.simulator
 
+import evolved.brain.Brain
 import evolved.brain.BrainRobot
 import evolved.brain.Genome
 import kotlin.test.Test
@@ -82,7 +83,7 @@ class BattleTest {
             program 7 0
             """
         )
-        val gunner = RobotEntry.of("Gunner", BrainRobot::class.java) { BrainRobot(genome) }
+        val gunner = RobotEntry.of("Gunner", BrainRobot::class.java) { BrainRobot(genome, DoubleArray(Brain.LONG_TERM)) }
         val (gunnerResult, duck) = battle(gunner, sittingDuck, 7)
         assertEquals(10, gunnerResult.firsts)
         assertEquals(0.0, duck.score)

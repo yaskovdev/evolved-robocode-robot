@@ -20,8 +20,12 @@ public class BrainRobot extends AdvancedRobot implements Actuators {
 
     private final Brain brain;
 
-    public BrainRobot(Genome genome) {
-        brain = new Brain(genome);
+    /**
+     * @param longTerm the long-term memory of the brain, {@link Brain#LONG_TERM} cells. Robocode creates the robot anew
+     *                 every round, so it has to be the same array for all the rounds of a battle (e.g. a static field).
+     */
+    public BrainRobot(Genome genome, double[] longTerm) {
+        brain = new Brain(genome, longTerm);
     }
 
     @Override

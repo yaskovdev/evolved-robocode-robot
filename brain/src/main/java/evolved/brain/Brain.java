@@ -26,13 +26,27 @@ public final class Brain {
     /** Operand {@code b} equal to this value means "use the constant of the instruction". */
     public static final int CONSTANT = SOURCES;
 
+    /** Size of the long-term memory, which {@link Op#LOAD} and {@link Op#STORE} address by a computed index. */
+    public static final int LONG_TERM = 256;
+    /** At most this many instructions run per callback once {@link Op#BACK_IF_LESS} has jumped back. */
+    public static final int STEPS = 1024;
+
     private static final double LIMIT = 1e9;
 
     private final Genome genome;
     private final double[] r = new double[SOURCES];
+    private final double[] longTerm;
 
-    public Brain(Genome genome) {
+    /**
+     * @param longTerm the long-term memory of {@link #LONG_TERM} cells. The robot keeps it for a whole battle, while
+     *                 the registers start from zero every round.
+     */
+    public Brain(Genome genome, double[] longTerm) {
+        if (longTerm.length != LONG_TERM) {
+            throw new IllegalArgumentException("Long-term memory must have " + LONG_TERM + " cells");
+        }
         this.genome = genome;
+        this.longTerm = longTerm;
     }
 
     /** Values of the Robocode getters, in radians where Robocode offers radians. */
@@ -72,8 +86,11 @@ public final class Brain {
         final Program p = genome.programs[context];
         final int[] code = p.code;
         final double[] k = p.constants;
+        final double[] mem = longTerm;
         final int n = k.length;
+        int steps = 0;
         for (int i = 0; i < n; i++) {
+            steps++;
             final int base = i * Program.FIELDS;
             final int op = code[base];
             final int b = code[base + 3];
@@ -95,11 +112,18 @@ public final class Brain {
                 case Op.COS: v = Math.cos(y); break;
                 case Op.SQRT: v = Math.sqrt(Math.abs(y)); break;
                 case Op.NORMAL_ANGLE: v = normalRelativeAngle(y); break;
+                case Op.LOAD: v = mem[index(y)]; break;
                 case Op.IF_LESS:
                     if (!(x < y)) {
                         i++;
                     }
                     continue;
+                case Op.BACK_IF_LESS:
+                    if (x < y && steps < STEPS) {
+                        i = Math.max(i - code[base + 1] - 1, 0) - 1;
+                    }
+                    continue;
+                case Op.STORE: mem[index(y)] = x; continue;
                 case Op.AHEAD: act.setAhead(y); continue;
                 case Op.TURN_BODY: act.setTurnRightRadians(y); continue;
                 case Op.TURN_GUN: act.setTurnGunRightRadians(y); continue;
@@ -114,6 +138,11 @@ public final class Brain {
             }
             r[code[base + 1]] = v != v ? 0 : v > LIMIT ? LIMIT : v < -LIMIT ? -LIMIT : v;
         }
+    }
+
+    /** The cell of the long-term memory for a value: its integer part modulo {@link #LONG_TERM}. */
+    static int index(double value) {
+        return Math.floorMod((int) value, LONG_TERM);
     }
 
     /** Same as {@code robocode.util.Utils.normalRelativeAngle}. */

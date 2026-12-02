@@ -20,25 +20,31 @@ public final class Op {
     public static final int COS = 11;
     public static final int SQRT = 12;
     public static final int NORMAL_ANGLE = 13;
+    /** Reads the long-term memory: {@code dst = long[index(b)]}, see {@link Brain#index}. */
+    public static final int LOAD = 14;
     /** Skips the next instruction unless {@code a < b}. */
-    public static final int IF_LESS = 14;
-    public static final int AHEAD = 15;
-    public static final int TURN_BODY = 16;
-    public static final int TURN_GUN = 17;
-    public static final int TURN_RADAR = 18;
-    public static final int MAX_VELOCITY = 19;
-    public static final int MAX_TURN_RATE = 20;
-    public static final int FIRE = 21;
-    public static final int ADJUST_GUN_FOR_ROBOT_TURN = 22;
-    public static final int ADJUST_RADAR_FOR_GUN_TURN = 23;
-    public static final int ADJUST_RADAR_FOR_ROBOT_TURN = 24;
-    public static final int COUNT = 25;
+    public static final int IF_LESS = 15;
+    /** If {@code a < b}, jumps back by {@code dst + 1} instructions, while the budget of {@link Brain#STEPS} lasts. */
+    public static final int BACK_IF_LESS = 16;
+    /** Writes the long-term memory: {@code long[index(b)] = a}. */
+    public static final int STORE = 17;
+    public static final int AHEAD = 18;
+    public static final int TURN_BODY = 19;
+    public static final int TURN_GUN = 20;
+    public static final int TURN_RADAR = 21;
+    public static final int MAX_VELOCITY = 22;
+    public static final int MAX_TURN_RATE = 23;
+    public static final int FIRE = 24;
+    public static final int ADJUST_GUN_FOR_ROBOT_TURN = 25;
+    public static final int ADJUST_RADAR_FOR_GUN_TURN = 26;
+    public static final int ADJUST_RADAR_FOR_ROBOT_TURN = 27;
+    public static final int COUNT = 28;
 
     static final String[] NAMES = {
             "ADD", "SUB", "MUL", "DIV", "MIN", "MAX", "ATAN2", "MOV", "ABS", "NEG", "SIN", "COS", "SQRT",
-            "NORMAL_ANGLE", "IF_LESS", "AHEAD", "TURN_BODY", "TURN_GUN", "TURN_RADAR", "MAX_VELOCITY",
-            "MAX_TURN_RATE", "FIRE", "ADJUST_GUN_FOR_ROBOT_TURN", "ADJUST_RADAR_FOR_GUN_TURN",
-            "ADJUST_RADAR_FOR_ROBOT_TURN"
+            "NORMAL_ANGLE", "LOAD", "IF_LESS", "BACK_IF_LESS", "STORE", "AHEAD", "TURN_BODY", "TURN_GUN",
+            "TURN_RADAR", "MAX_VELOCITY", "MAX_TURN_RATE", "FIRE", "ADJUST_GUN_FOR_ROBOT_TURN",
+            "ADJUST_RADAR_FOR_GUN_TURN", "ADJUST_RADAR_FOR_ROBOT_TURN"
     };
 
     private Op() {
@@ -59,10 +65,10 @@ public final class Op {
 
     /** True for operations that write to the destination register. */
     public static boolean writes(int op) {
-        return op < IF_LESS;
+        return op <= LOAD;
     }
 
     public static boolean isAction(int op) {
-        return op > IF_LESS;
+        return op > STORE;
     }
 }
