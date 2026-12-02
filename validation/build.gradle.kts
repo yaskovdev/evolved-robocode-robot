@@ -1,0 +1,43 @@
+plugins {
+    kotlin("jvm")
+    application
+}
+
+// Runs the same battles in the real Robocode (from robocode-home, see tools/install-robocode.sh) and in the simulator
+// and compares them turn by turn.
+
+kotlin {
+    jvmToolchain(23)
+}
+
+dependencies {
+    implementation(project(":simulator"))
+    implementation(fileTree(rootDir.resolve("robocode-home/libs")) {
+        include("*.jar")
+        exclude("kotlin-stdlib-*.jar", "annotations-*.jar")
+    })
+}
+
+application {
+    mainClass = "evolved.validation.MainKt"
+    applicationDefaultJvmArgs = listOf(
+        "-Xmx1g",
+        "-Djava.security.manager=allow",
+        "-XX:+IgnoreUnrecognizedVMOptions",
+        "--add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED",
+        "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
+        "--add-opens=java.desktop/javax.swing.text=ALL-UNNAMED",
+        "--add-opens=java.desktop/sun.awt=ALL-UNNAMED",
+    )
+}
+
+tasks.named<JavaExec>("run") {
+    workingDir = rootDir
+    dependsOn(":robot:deployRobot")
+}
+
+tasks.named<JavaExec>("run") {
+    System.getProperties().stringPropertyNames().filter { it == "verbose" || it == "genome" || it == "only" }.forEach {
+        systemProperty(it, System.getProperty(it))
+    }
+}
