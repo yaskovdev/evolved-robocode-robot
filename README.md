@@ -44,7 +44,7 @@ tools/fetch-opponents.sh           # downloads the RoboRumble robots of opponent
 ./gradlew :evolution:run --args="--population=1000 --battles=5 --rounds=5"
 ./gradlew :evolution:run --args="--evaluate=champions/best.genome --opponents=nano --rounds=35 --test-battles=10"
 ./gradlew :robot:deployRobot       # puts evolved.EvolvedRobot into robocode-home/robots
-tools/watch.sh [opponent] [genome] # deploys the robot and opens a battle in the Robocode GUI (default: sample.Tracker)
+tools/watch.sh [opponent] [genome] # opens a battle in the Robocode GUI; opponent: sample class or robot from opponents/*.txt
 ```
 
 To start Robocode by hand, run `./robocode.sh` from inside `robocode-home`: the script looks for `set_java_options.sh`
