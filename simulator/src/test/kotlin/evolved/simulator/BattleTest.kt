@@ -1,10 +1,10 @@
 package evolved.simulator
 
+import evolved.brain.BrainRobot
 import evolved.brain.Genome
-import evolved.simulator.sample.SittingDuck
-import evolved.simulator.sample.Tracker
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class BattleTest {
@@ -12,8 +12,8 @@ class BattleTest {
     private fun battle(a: RobotEntry, b: RobotEntry, seed: Long, rounds: Int = 10) =
         Battle(listOf(a, b), BattleRules(numRounds = rounds), seed).run()
 
-    private val tracker = RobotEntry("sample.Tracker") { Tracker() }
-    private val sittingDuck = RobotEntry("sample.SittingDuck") { SittingDuck() }
+    private val tracker = RobotEntry.fromClasspath("sample.Tracker")
+    private val sittingDuck = RobotEntry.fromClasspath("sample.SittingDuck")
 
     @Test
     fun `same seed gives the same battle`() {
@@ -25,10 +25,40 @@ class BattleTest {
     @Test
     fun `tracker destroys sitting duck`() {
         val (trackerResult, duckResult) = battle(tracker, sittingDuck, 1)
+        assertEquals("sample.Tracker", trackerResult.name)
         assertEquals(10, trackerResult.firsts)
         assertEquals(0.0, duckResult.score)
         // Per round: 50 survival + 10 last survivor + 100 bullet damage + 20 kill bonus, ramming aside.
         assertTrue(trackerResult.score >= 1800, "Tracker score ${trackerResult.score}")
+    }
+
+    @Test
+    fun `robots with the same name are numbered`() {
+        val results = battle(tracker, tracker, 1, rounds = 1)
+        assertEquals(listOf("sample.Tracker (1)", "sample.Tracker (2)"), results.map { it.name })
+    }
+
+    @Test
+    fun `static fields are kept between rounds but not between battles`() {
+        val counter = RobotEntry.fromClasspath("testrobots.StaticCounterRobot")
+        TestObservations.take()
+        val oneBattle = listOf<Any>("[1] 101", "[1, 2] 102", "[1, 2, 3] 103")
+        // The class loader of the first battle is reused by the next ones (see RobotSource.isReusable).
+        for (seed in 1L..3L) {
+            battle(counter, sittingDuck, seed, rounds = 3)
+            assertEquals(oneBattle, TestObservations.take())
+        }
+    }
+
+    @Test
+    fun `random numbers of robots depend on the seed only`() {
+        val random = RobotEntry.fromClasspath("testrobots.RandomRobot")
+        TestObservations.take()
+        val first = battle(random, sittingDuck, 1, rounds = 2).map { it.score } + TestObservations.take()
+        val second = battle(random, sittingDuck, 1, rounds = 2).map { it.score } + TestObservations.take()
+        val other = battle(random, sittingDuck, 2, rounds = 2).map { it.score } + TestObservations.take()
+        assertEquals(first, second)
+        assertNotEquals(first, other)
     }
 
     @Test
@@ -52,8 +82,9 @@ class BattleTest {
             program 7 0
             """
         )
-        val (gunner, duck) = battle(RobotEntry("Gunner") { SimEvolvedRobot(genome) }, sittingDuck, 7)
-        assertEquals(10, gunner.firsts)
+        val gunner = RobotEntry.of("Gunner", BrainRobot::class.java) { BrainRobot(genome) }
+        val (gunnerResult, duck) = battle(gunner, sittingDuck, 7)
+        assertEquals(10, gunnerResult.firsts)
         assertEquals(0.0, duck.score)
     }
 }

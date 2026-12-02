@@ -1,12 +1,31 @@
 // Ported from Robocode (https://github.com/robo-code/robocode), Eclipse Public License 1.0.
 package evolved.simulator
 
+import evolved.simulator.host.BulletCommand
+import evolved.simulator.host.BulletStatus
+import evolved.simulator.host.EventQueue
+import evolved.simulator.host.ExecCommands
+import evolved.simulator.host.ExecResults
+import evolved.simulator.host.Hidden
+import evolved.simulator.host.HostingRobotProxy
+import evolved.simulator.host.IRobotPeer
+import evolved.simulator.host.RobotClass
+import evolved.simulator.host.RobotStatics
+import evolved.simulator.host.TeamMessage
+import robocode.DeathEvent
+import robocode.Event
+import robocode.HitRobotEvent
+import robocode.HitWallEvent
+import robocode.RobotStatus
+import robocode.ScannedRobotEvent
+import robocode.SkippedTurnEvent
+import robocode.WinEvent
+import robocode.exception.AbortedException
+import robocode.exception.DeathException
+import robocode.exception.WinException
 import java.awt.geom.Arc2D
 import java.awt.geom.Rectangle2D
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
-import kotlin.coroutines.suspendCoroutine
+import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -16,8 +35,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.tan
 
-internal class ExecResults(val commands: ExecCommands, val status: RobotStatus, val events: List<Event>)
-
 internal enum class RobotState { ACTIVE, HIT_WALL, HIT_ROBOT, DEAD }
 
 /** The battle side of a robot. Port of `net.sf.robocode.battle.peer.RobotPeer`. */
@@ -25,8 +42,9 @@ class RobotPeer internal constructor(
     internal val battle: Battle,
     val index: Int,
     val name: String,
-    private val factory: () -> BaseRobot,
-) {
+    robotClass: RobotClass,
+    randomSeed: Long,
+) : IRobotPeer {
     var x = 0.0
         private set
     var y = 0.0
@@ -50,7 +68,12 @@ class RobotPeer internal constructor(
     internal val boundingBox = Rectangle2D.Double()
     private val scanArc = Arc2D.Double()
 
-    private var isAdvanced = false
+    internal val statics = RobotStatics(
+        evolved.simulator.host.RobotType.of(robotClass.type),
+        name, shortName(name), robotClass.type.name, battle.robocodeRules, index,
+    )
+    private val randomSeeds = Random(randomSeed)
+
     private var state = RobotState.ACTIVE
     private var lastHeading = 0.0
     private var lastGunHeading = 0.0
@@ -62,41 +85,116 @@ class RobotPeer internal constructor(
     private var isExecFinishedAndDisabled = false
     private var isEnergyDrained = false
 
-    internal var isRunning = false
+    private var isRunning = false
     internal var isHalt = false
-    private var proxy: RobotProxy? = null
-    private var continuation: Continuation<Unit>? = null
     private var commands = ExecCommands()
     private var currentCommands: ExecCommands? = null
     internal lateinit var status: RobotStatus
-    private var events = ArrayList<Event>()
+    private var events = EventQueue()
+    private var bulletUpdates = ArrayList<BulletStatus>()
+
+    // Created last, as it uses the peer.
+    private val proxy = HostingRobotProxy.create(robotClass, this, statics)
 
     val isAlive: Boolean get() = state != RobotState.DEAD
     val isDead: Boolean get() = state == RobotState.DEAD
 
-    // -------- robot thread side --------
+    // -------- robot side --------
 
-    internal suspend fun executeImpl(newCommands: ExecCommands): ExecResults {
-        newCommands.maxTurnRate = newCommands.maxTurnRate
-        newCommands.maxVelocity = newCommands.maxVelocity
+    override fun executeImpl(newCommands: ExecCommands): ExecResults {
+        validateCommands(newCommands)
         if (!isExecFinishedAndDisabled) {
-            commands = ExecCommands(newCommands, true)
+            // Robocode copies the commands, as the robot thread goes on changing them. Here, the robot goes on with the
+            // new commands it gets back, so the copy is only needed when the robot goes on running.
+            commands = if (isDead || isHalt) ExecCommands(newCommands, true) else newCommands
         }
         if (isDead) {
             isExecFinishedAndDisabled = true
-            throw DeathException()
+            throw deathException()
         }
         if (isHalt) {
             isExecFinishedAndDisabled = true
-            throw HaltException()
+            if (isWinner) {
+                throw WinException()
+            } else {
+                throw AbortedException()
+            }
         }
-        suspendCoroutine { continuation = it }
-        val results = ExecResults(ExecCommands(commands, false), status, events)
-        events = ArrayList()
-        return results
+        HostingRobotProxy.waitForNextTurn()
+        val shouldWait = battle.isLastRound && isWinner
+        return ExecResults(
+            ExecCommands(commands, false), status, readoutEvents(), readoutTeamMessages(), readoutBullets(), isHalt,
+            shouldWait, false,
+        )
     }
 
-    // -------- battle thread side --------
+    // Created once per battle, as filling in the stack trace is costly.
+    private var deathException: DeathException? = null
+
+    private fun deathException() = deathException ?: DeathException().also { deathException = it }
+
+    override fun waitForBattleEndImpl(newCommands: ExecCommands): ExecResults {
+        if (!isHalt) {
+            commands = ExecCommands(newCommands, true)
+            HostingRobotProxy.waitForNextTurn()
+        }
+        val shouldWait = battle.isLastRound && !isWinner
+        readoutTeamMessages()
+        return ExecResults(
+            ExecCommands(commands, false), status, readoutEvents(), emptyList(), readoutBullets(), isHalt, shouldWait,
+            false,
+        )
+    }
+
+    private fun validateCommands(newCommands: ExecCommands) {
+        if (newCommands.maxTurnRate.isNaN()) {
+            println("You cannot setMaxTurnRate to: " + newCommands.maxTurnRate)
+        }
+        newCommands.maxTurnRate = min(abs(newCommands.maxTurnRate), Rules.MAX_TURN_RATE_RADIANS)
+        if (newCommands.maxVelocity.isNaN()) {
+            println("You cannot setMaxVelocity to: " + newCommands.maxVelocity)
+        }
+        newCommands.maxVelocity = min(abs(newCommands.maxVelocity), Rules.MAX_VELOCITY)
+    }
+
+    private fun println(s: String) {
+        proxy.println(s)
+    }
+
+    // The robot only reads what it gets, so empty lists are not created anew.
+
+    private fun readoutEvents(): List<Event> {
+        if (events.isEmpty()) return emptyList()
+        val result = events
+        events = EventQueue()
+        return result
+    }
+
+    private fun readoutTeamMessages(): List<TeamMessage> = emptyList()
+
+    private fun readoutBullets(): List<BulletStatus> {
+        if (bulletUpdates.isEmpty()) return emptyList()
+        val result = bulletUpdates
+        bulletUpdates = ArrayList()
+        return result
+    }
+
+    override fun setRunning(value: Boolean) {
+        isRunning = value
+    }
+
+    override fun isRunning(): Boolean = isRunning
+
+    override fun getBattleRandom(): Random = battle.random
+
+    override fun nextRandomSeed(): Long = randomSeeds.nextLong()
+
+    override fun punishCannotStart() {
+        kill()
+        statistics.setInactive()
+    }
+
+    // -------- battle side --------
 
     internal fun initializeRound(robots: List<RobotPeer>, setup: RobotSetup?) {
         var valid = false
@@ -128,16 +226,22 @@ class RobotPeer internal constructor(
         }
         state = RobotState.ACTIVE
         isWinner = false
-        isHalt = false
         velocity = 0.0
         energy = 100.0
+        if (statics.isDroid) {
+            energy += 20
+        }
         gunHeat = 3.0
+        isHalt = false
         isExecFinishedAndDisabled = false
         isEnergyDrained = false
         scan = false
         inCollision = false
-        events = ArrayList()
-        commands = ExecCommands()
+        readoutEvents()
+        readoutBullets()
+        val newCommands = ExecCommands()
+        newCommands.copyColors(commands)
+        commands = newCommands
     }
 
     private fun validSpot(robots: List<RobotPeer>): Boolean {
@@ -152,50 +256,45 @@ class RobotPeer internal constructor(
     internal fun startRound() {
         statistics.reset()
         val newCommands = ExecCommands()
+        newCommands.copyColors(commands)
         currentCommands = newCommands
         val others = battle.activeParticipants - (if (isAlive) 1 else 0)
         status = createStatus(newCommands, others)
-
-        val robot = factory()
-        isAdvanced = robot.isAdvanced
-        val proxy = proxy ?: RobotProxy(this).also { proxy = it }
-        proxy.robot = robot
-        robot.proxy = proxy
-        proxy.initializeRound(newCommands, status)
-        isRunning = true
-        continuation = null
-        val body: suspend () -> Unit = { proxy.runRobot() }
-        body.startCoroutine(Continuation(EmptyCoroutineContext) { result ->
-            isRunning = false
-            result.getOrThrow()
-        })
+        proxy.startRound(newCommands, status)
+        // Robocode waits until the robot has started, i.e. waits for its first turn.
+        proxy.resumeRobot()
     }
 
     internal fun wakeup() {
-        val c = continuation ?: return
-        continuation = null
-        c.resumeWith(Result.success(Unit))
+        proxy.resumeRobot()
     }
 
-    private fun createStatus(c: ExecCommands, others: Int) = RobotStatus(
+    private fun createStatus(c: ExecCommands, others: Int) = Hidden.createStatus(
         energy, x, y, bodyHeading, gunHeading, radarHeading, velocity,
-        c.bodyTurnRemaining, c.radarTurnRemaining, c.gunTurnRemaining, c.distanceRemaining, gunHeat, others,
+        c.bodyTurnRemaining, c.radarTurnRemaining, c.gunTurnRemaining, c.distanceRemaining, gunHeat, others, 0,
         battle.roundNum, battle.numRounds, battle.time.toLong(),
     )
 
     internal fun performLoadCommands() {
         val c = commands
         currentCommands = c
-        fireBullets(c.bullets)
+        fireBullets(c.peekBullets())
         if (c.isScan) {
             scan = true
+        }
+        if (c.isMoved) {
+            c.isMoved = false
         }
     }
 
     private fun fireBullets(bulletCommands: List<BulletCommand>) {
         var newBullet: BulletPeer? = null
         for (bulletCmd in bulletCommands) {
-            if (bulletCmd.power.isNaN() || bulletCmd.isConsumed) {
+            if (bulletCmd.power.isNaN()) {
+                println("SYSTEM: You cannot call fire(NaN)")
+                continue
+            }
+            if (bulletCmd.isConsumed) {
                 continue
             }
             if (gunHeat > 0 || energy == 0.0) {
@@ -204,12 +303,12 @@ class RobotPeer internal constructor(
             val firePower = min(energy, min(max(bulletCmd.power, Rules.MIN_BULLET_POWER), Rules.MAX_BULLET_POWER))
             updateEnergy(-firePower)
             gunHeat += Rules.getGunHeat(firePower)
-            val heading = if (!turnedRadarWithGun || !bulletCmd.isFireAssistValid || isAdvanced) {
+            val heading = if (!turnedRadarWithGun || !bulletCmd.isFireAssistValid || statics.isAdvancedRobot) {
                 gunHeading
             } else {
                 bulletCmd.fireAssistAngle
             }
-            newBullet = BulletPeer(this, battle, firePower, heading, x, y)
+            newBullet = BulletPeer(this, battle, firePower, heading, x, y, bulletCmd.bulletId)
             bulletCmd.consume()
         }
         if (newBullet != null) {
@@ -373,7 +472,7 @@ class RobotPeer internal constructor(
                 y = maxY.toDouble()
             }
 
-            if (isAdvanced) {
+            if (statics.isAdvancedRobot) {
                 setEnergy(energy - Rules.getWallHitDamage(velocity), false)
             }
             updateBoundingBox()
@@ -389,7 +488,19 @@ class RobotPeer internal constructor(
 
     internal fun addEvent(event: Event) {
         if (isRunning) {
-            events.add(event)
+            val queue = events
+            if (queue.size > MAX_QUEUE_SIZE && !(event is DeathEvent || event is WinEvent || event is SkippedTurnEvent)) {
+                println("Not adding to " + statics.shortName + "'s queue, exceeded " + MAX_QUEUE_SIZE + " events in queue.")
+                queue.clear(battle.time.toLong() - MAX_EVENT_STACK)
+            } else {
+                queue.add(event)
+            }
+        }
+    }
+
+    internal fun addBulletStatus(bulletStatus: BulletStatus) {
+        if (isAlive) {
+            bulletUpdates.add(bulletStatus)
         }
     }
 
@@ -580,6 +691,9 @@ class RobotPeer internal constructor(
     }
 
     private fun scan(lastRadarHeading: Double, robots: List<RobotPeer>) {
+        if (statics.isDroid) {
+            return
+        }
         var startAngle = lastRadarHeading
         var scanRadians = radarHeading - startAngle
 
@@ -604,7 +718,7 @@ class RobotPeer internal constructor(
                 addEvent(
                     ScannedRobotEvent(
                         otherRobot.name, otherRobot.energy, Angles.normalRelativeAngle(angle - bodyHeading), dist,
-                        otherRobot.bodyHeading, otherRobot.velocity,
+                        otherRobot.bodyHeading, otherRobot.velocity, otherRobot.statics.isSentryRobot,
                     )
                 )
             }
@@ -630,7 +744,7 @@ class RobotPeer internal constructor(
         }
     }
 
-    internal fun drainEnergy() {
+    override fun drainEnergy() {
         setEnergy(0.0, true)
         isEnergyDrained = true
     }
@@ -658,11 +772,13 @@ class RobotPeer internal constructor(
         if (isAlive) {
             addEvent(DeathEvent())
             battle.registerDeathRobot(this)
-            battle.bullets.add(BulletPeer(this, battle, 1.0, 0.0, x, y, isExplosion = true))
+            battle.bullets.add(BulletPeer(this, battle, 1.0, 0.0, x, y, 0, isExplosion = true))
         }
         updateEnergy(-energy)
         state = RobotState.DEAD
     }
+
+    internal val robotProxy: HostingRobotProxy get() = proxy
 
     internal fun publishStatus() {
         val others = battle.activeParticipants - (if (isDead) 0 else 1)
@@ -674,6 +790,10 @@ class RobotPeer internal constructor(
         const val HEIGHT = 36
         private const val HALF_WIDTH_OFFSET = WIDTH / 2
         private const val HALF_HEIGHT_OFFSET = HEIGHT / 2
+        private const val MAX_QUEUE_SIZE = 256
+        private const val MAX_EVENT_STACK = 2
+
+        private fun shortName(name: String): String = name.substring(name.lastIndexOf('.', name.indexOf(' ').let { if (it < 0) name.length else it }) + 1)
 
         private fun getMaxVelocity(distance: Double): Double {
             val decelTime = max(1.0, Math.ceil((Math.sqrt((4 * 2 / Rules.DECELERATION) * distance + 1) - 1) / 2))

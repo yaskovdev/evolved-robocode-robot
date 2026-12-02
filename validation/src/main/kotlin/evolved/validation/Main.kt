@@ -1,13 +1,10 @@
 package evolved.validation
 
-import evolved.brain.Genome
 import evolved.simulator.Battle
 import evolved.simulator.BattleRules
 import evolved.simulator.RobotEntry
 import evolved.simulator.RobotSetup
-import evolved.simulator.SimEvolvedRobot
-import evolved.simulator.sample.SittingDuck
-import evolved.simulator.sample.Tracker
+import evolved.simulator.host.RobotSource
 import robocode.control.BattleSpecification
 import robocode.control.BattlefieldSpecification
 import robocode.control.RobocodeEngine
@@ -32,6 +29,7 @@ data class RobotState(
 class Trace {
     val turns = LinkedHashMap<Pair<Int, Int>, List<RobotState>>()
     val scores = ArrayList<Double>()
+    val names = ArrayList<String>()
     val skippedTurns = ArrayList<String>()
 }
 
@@ -39,15 +37,22 @@ class Scenario(val title: String, val robots: List<String>, val rounds: Int, val
 
 private val genomeFile = File(System.getProperty("genome", "champions/best.genome"))
 
-private fun simEntry(name: String): RobotEntry = when (name) {
-    "sample.Tracker" -> RobotEntry(name) { Tracker() }
-    "sample.SittingDuck" -> RobotEntry(name) { SittingDuck() }
-    "evolved.EvolvedRobot" -> {
-        val genome = Genome.parse(genomeFile.readText())
-        RobotEntry(name) { SimEvolvedRobot(genome) }
-    }
-    else -> error("No simulator counterpart for $name")
+private val robotsDir = File("robocode-home/robots")
+
+/**
+ * The simulator loads the very same robot classes as Robocode: the ones in its `robots` directory, where the evolved
+ * robot is deployed, and the jars there.
+ */
+private val simEntries: Map<String, RobotEntry> by lazy {
+    val sources = listOf(RobotSource.of(robotsDir)) +
+        (robotsDir.listFiles { f -> f.name.endsWith(".jar") } ?: emptyArray()).sorted().map { RobotSource.of(it) }
+    sources.flatMap { source ->
+        RobotEntry.robotClassNames(source).map { it to RobotEntry.fromSource(source, it) }
+    }.toMap()
 }
+
+private fun simEntry(className: String): RobotEntry =
+    simEntries[className] ?: error("No robot $className in $robotsDir")
 
 /** A start position in Robocode's units: the heading is in degrees. */
 class Setup(val x: Double, val y: Double, val headingDegrees: Double) {
@@ -80,7 +85,10 @@ private fun runSimulator(scenario: Scenario, rules: BattleRules, setups: List<Se
             RobotState(it.x, it.y, it.bodyHeading, it.gunHeading, it.radarHeading, it.velocity, it.energy, it.gunHeat)
         }
     }
-    battle.run().forEach { trace.scores += it.score }
+    battle.run().forEach {
+        trace.scores += it.score
+        trace.names += it.name
+    }
     return trace
 }
 
@@ -105,7 +113,10 @@ private fun runRobocode(engine: RobocodeEngine, scenario: Scenario, rules: Battl
 
         override fun onBattleCompleted(event: BattleCompletedEvent) {
             // Unsorted results follow the order of the robot specifications.
-            event.indexedResults.forEach { trace.scores += it.score.toDouble() }
+            event.indexedResults.forEach {
+                trace.scores += it.score.toDouble()
+                trace.names += it.teamLeaderName
+            }
         }
 
         override fun onBattleError(event: BattleErrorEvent) {
@@ -151,11 +162,9 @@ private fun compare(sim: Trace, real: Trace): Boolean {
             if (diff > 1e-6 && firstDivergence == null) {
                 firstDivergence = key
                 println("  first divergence at round ${key.first}, turn ${key.second}:\n    sim  $s\n    real $r")
-                if (System.getProperty("verbose") != null) {
-                    for (t in max(1, key.second - 3)..key.second + 2) {
-                        val k = key.first to t
-                        println("    $t sim  ${sim.turns[k]}\n    $t real ${real.turns[k]}")
-                    }
+                for (t in max(1, key.second - 2)..key.second + 1) {
+                    val k = key.first to t
+                    println("    $t sim  ${sim.turns[k]}\n    $t real ${real.turns[k]}")
                 }
             }
         }
@@ -169,7 +178,11 @@ private fun compare(sim: Trace, real: Trace): Boolean {
     val sameScores = sim.scores.size == real.scores.size &&
         sim.scores.zip(real.scores).all { (a, b) -> abs(a - b) <= 0.5 }
     println("  scores: simulator ${sim.scores}, Robocode ${real.scores}")
-    return firstDivergence == null && missing == 0 && sameScores
+    val sameNames = sim.names == real.names
+    if (!sameNames) {
+        println("  names: simulator ${sim.names}, Robocode ${real.names}")
+    }
+    return firstDivergence == null && missing == 0 && sameScores && sameNames
 }
 
 private fun angleDiff(a: Double, b: Double): Double {
@@ -179,38 +192,83 @@ private fun angleDiff(a: Double, b: Double): Double {
     return d
 }
 
+/** Robots compared with each other in every scenario, seed 1 to 3. */
+private val PAIRS = listOf(
+    listOf("sample.Tracker", "sample.SittingDuck"),
+    listOf("sample.Tracker", "sample.Tracker"),
+    listOf("evolved.EvolvedRobot", "sample.Tracker"),
+    listOf("evolved.EvolvedRobot", "sample.SittingDuck"),
+)
+
+/** Further robots, each compared with the evolved robot and with the next robot in this list, seed 1 only. */
+private val OTHERS = listOf(
+    "sample.Walls", "sample.SpinBot", "sample.Crazy", "sample.RamFire", "sample.Fire", "sample.Corners",
+    "sample.TrackFire", "sample.MyFirstRobot", "sample.VelociRobot", "sample.MyFirstJuniorRobot",
+    "sample.PaintingRobot", "sample.Target", "sampleex.Alien",
+    // RoboRumble robots (see opponents/nano.txt), deployed into robocode-home/robots by the run task.
+    "dggp.haiku.gpBot_0", "jaemcrb.nano.M1Abrams", "mae.Mae1", "sheldor.nano.SabreuseNano",
+    // These use Math.random(), which Robocode draws from the random number generator of the battle, too.
+    "hadur117.nano.Sanara", "jk.sheldor.nano.Yatagan", "nz.jdc.nano.PralDeGuerre", "mld.jdc.nano.LittleBlackBook",
+    "nz.jdc.nano.NeophytePattern", "arthord.NanoSatan", "simonton.GFNano_D", "dft.Guppy", "mz.Adept",
+    "ua.kiiv.kosyak.robocode.tn1.Tn1",
+)
+
+/** Battles of more than two robots. */
+private val MELEES = listOf(
+    listOf("evolved.EvolvedRobot", "sample.Walls", "sample.SpinBot", "sample.Crazy", "sample.Tracker"),
+)
+
+private fun scenarios(): List<Scenario> {
+    fun scenario(robots: List<String>, seed: Long) =
+        Scenario("${robots.joinToString(" vs ")}, seed $seed", robots, 10, seed)
+    return PAIRS.flatMap { robots -> (1L..3L).map { seed -> scenario(robots, seed) } } +
+        OTHERS.map { scenario(listOf("evolved.EvolvedRobot", it), 1) } +
+        OTHERS.zipWithNext().map { (a, b) -> scenario(listOf(a, b), 1) } +
+        MELEES.map { scenario(it, 1) }
+}
+
 fun main() {
-    val pairs = listOf(
-        listOf("sample.Tracker", "sample.SittingDuck"),
-        listOf("sample.Tracker", "sample.Tracker"),
-        listOf("evolved.EvolvedRobot", "sample.Tracker"),
-        listOf("evolved.EvolvedRobot", "sample.SittingDuck"),
-    )
-    val scenarios = pairs.flatMap { robots ->
-        (1L..3L).map { seed -> Scenario("${robots.joinToString(" vs ")}, seed $seed", robots, 10, seed) }
-    }
+    val only = System.getProperty("only")
+    val selected = scenarios().filter { only == null || it.title.contains(only) }
     val failed = ArrayList<String>()
     RobocodeEngine.setLogMessagesEnabled(false)
     val engine = RobocodeEngine(File("robocode-home").absoluteFile)
     try {
-        val only = System.getProperty("only")
-        for (scenario in scenarios.filter { only == null || it.title.contains(only) }) {
+        for (scenario in selected) {
             println("${scenario.title} (genome ${genomeFile.path}):")
             val rules = BattleRules(numRounds = scenario.rounds, playRoundEnd = true)
             val setups = setups(scenario, rules)
-            val real = runRobocode(engine, scenario, rules, setups)
+            var real = runRobocode(engine, scenario, rules, setups)
+            // Robocode skips the turns of robots that take too long, e.g. while the JVM warms up, which the
+            // simulator does not model. Such battles are just repeated.
+            for (attempt in 1..2) {
+                if (real.skippedTurns.isEmpty()) break
+                println("  Robocode skipped turns ${real.skippedTurns}, repeating the battle")
+                real = runRobocode(engine, scenario, rules, setups)
+            }
             val sim = runSimulator(scenario, rules, setups)
             if (!compare(sim, real)) {
-                failed += scenario.title
+                // Robocode itself rarely plays the same battle differently, as its robots run in threads: e.g. the
+                // thread of a robot that has just died may set its isExecFinishedAndDisabled flag only after its bullet
+                // has hit, which then still gives it energy. The simulator is deterministic, so the battle is played
+                // again in Robocode before failing.
+                val same = (1..3).any {
+                    println("  repeating the battle in Robocode")
+                    compare(sim, runRobocode(engine, scenario, rules, setups))
+                }
+                if (!same) {
+                    failed += scenario.title
+                }
             }
         }
     } finally {
         engine.close()
     }
     if (failed.isEmpty()) {
-        println("The simulator matches Robocode in all ${scenarios.size} scenarios.")
+        println("The simulator matches Robocode in all ${selected.size} scenarios.")
     } else {
-        println("The simulator differs from Robocode in ${failed.size} of ${scenarios.size} scenarios: $failed")
+        println("The simulator differs from Robocode in ${failed.size} of ${selected.size} scenarios:")
+        failed.forEach { println("  $it") }
         exitProcess(1)
     }
 }

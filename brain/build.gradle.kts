@@ -10,3 +10,8 @@ tasks.withType<JavaCompile> {
     options.release = 8
     options.compilerArgs.add("-Xlint:-options")
 }
+
+dependencies {
+    // BrainRobot is a real Robocode robot. The simulator provides the API at runtime, as Robocode does.
+    compileOnly("net.sf.robocode:robocode.api:1.12.0")
+}

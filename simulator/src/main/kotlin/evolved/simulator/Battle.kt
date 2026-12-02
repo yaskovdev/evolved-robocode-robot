@@ -1,7 +1,12 @@
 // Ported from Robocode (https://github.com/robo-code/robocode), Eclipse Public License 1.0.
 package evolved.simulator
 
-import java.util.Collections
+import evolved.simulator.host.BattleRandom
+import evolved.simulator.host.Hidden
+import robocode.BattleEndedEvent
+import robocode.RobotDeathEvent
+import robocode.RoundEndedEvent
+import robocode.WinEvent
 import java.util.Random
 
 data class BattleRules(
@@ -22,8 +27,6 @@ data class BattleRules(
 /** Initial position of a robot. Unlike in Robocode, the heading is in radians. */
 data class RobotSetup(val x: Double, val y: Double, val heading: Double)
 
-class RobotEntry(val name: String, val factory: () -> BaseRobot)
-
 fun interface TurnListener {
     fun onTurnEnded(battle: Battle)
 }
@@ -32,7 +35,8 @@ class RobotResult(val name: String, val score: Double, val firsts: Int, val stat
 
 /**
  * A headless, single-threaded port of the classic Robocode battle (`net.sf.robocode.battle.Battle`). The robots run
- * as coroutines, so the battle is deterministic for a given seed and many battles can run in parallel.
+ * as continuations on the thread of the battle, so the battle is deterministic for a given seed and many battles can
+ * run in parallel.
  */
 class Battle(
     entries: List<RobotEntry>,
@@ -41,7 +45,7 @@ class Battle(
     initialSetups: List<RobotSetup?>? = null,
     private val listener: TurnListener? = null,
 ) {
-    internal val random = Random(seed)
+    internal val random: Random = BattleRandom(seed)
 
     // Like Robocode, draw a random setup for every given one, which is used where the given one is missing (`?`).
     private val initialSetups = initialSetups?.map { setup ->
@@ -51,7 +55,14 @@ class Battle(
         setup ?: RobotSetup(x, y, heading)
     }
     internal val robotCount = entries.size
-    val robots: List<RobotPeer> = entries.mapIndexed { i, e -> RobotPeer(this, i, e.name, e.factory) }
+    internal val robocodeRules: robocode.BattleRules = Hidden.RULES.createRules(
+        rules.width.toInt(), rules.height.toInt(), rules.numRounds, rules.gunCoolingRate, rules.inactivityTime, false,
+        SENTRY_BORDER_SIZE,
+    )
+    private val robotClasses = entries.map { it.loadForBattle() }
+    val robots: List<RobotPeer> = uniqueNames(entries.map { it.name }).let { names ->
+        entries.indices.map { i -> RobotPeer(this, i, names[i], robotClasses[i], robotSeed(seed, i)) }
+    }
     val bullets = ArrayList<BulletPeer>()
     private val deathRobots = ArrayList<RobotPeer>()
 
@@ -60,16 +71,23 @@ class Battle(
     val numRounds: Int get() = rules.numRounds
     var time = 0
         private set
+    private var totalTurns = 0
+    internal val isLastRound: Boolean get() = roundNum + 1 == numRounds
     internal var activeParticipants = 0
         private set
     private var inactiveTurnCount = 0L
     private var inactivityEnergy = 0.0
     private var endTimer = 0
 
+    /** Runs the battle, which can be done once only. */
     fun run(): List<RobotResult> {
-        for (round in 0 until rules.numRounds) {
-            roundNum = round
-            runRound()
+        try {
+            for (round in 0 until rules.numRounds) {
+                roundNum = round
+                runRound()
+            }
+        } finally {
+            robotClasses.forEach { it.release() }
         }
         return robots.map { RobotResult(it.name, it.statistics.totalScore, it.statistics.totalFirsts, it.statistics) }
     }
@@ -109,6 +127,7 @@ class Battle(
 
     private fun runTurn() {
         time++
+        totalTurns++
 
         for (robot in robots) {
             robot.performLoadCommands()
@@ -130,7 +149,7 @@ class Battle(
             robot.publishStatus()
         }
 
-        for (robot in atRandom(robots)) {
+        for (robot in atRandom(robots, wakeupOrder)) {
             if (robot.isRunning) {
                 robot.wakeup()
             }
@@ -139,13 +158,24 @@ class Battle(
 
     private fun shutdownTurn() {
         if (endTimer == 0) {
+            val roundEndedEvent = RoundEndedEvent(roundNum, time, totalTurns)
             for (robot in atRandom(robots)) {
-                if (robot.isAlive && !robot.isWinner) {
+                robot.addEvent(roundEndedEvent)
+                if (robot.isAlive && !robot.isWinner && !robot.statics.isSentryRobot) {
                     robot.statistics.scoreLastSurvivor()
                     robot.isWinner = true
                     robot.addEvent(WinEvent())
                 }
                 robot.statistics.generateTotals()
+            }
+            if (isLastRound) {
+                val orderedRobots = ArrayList(robots)
+                orderedRobots.sortWith { a, b -> compareScores(a.statistics, b.statistics) }
+                orderedRobots.reverse()
+                for ((rank, robot) in orderedRobots.withIndex()) {
+                    robot.statistics.rank = rank + 1
+                    robot.addEvent(BattleEndedEvent(false, robot.statistics.finalResults()))
+                }
             }
         }
         if (endTimer > 4 * TURNS_DISPLAYED_AFTER_ENDING) {
@@ -157,8 +187,8 @@ class Battle(
     }
 
     private fun updateBullets() {
-        for (bullet in atRandom(bullets)) {
-            bullet.update(atRandom(robots), atRandom(bullets))
+        for (bullet in atRandom(bullets, outerOrder)) {
+            bullet.update(atRandom(robots, innerOrder), atRandom(bullets, bulletOrder))
             // Robocode keeps a hit bullet for a few more turns to show the explosion. It does not interact, but it
             // takes part in the shuffles, so it matters for the random number sequence.
             if (bullet.state == BulletState.INACTIVE) {
@@ -171,21 +201,21 @@ class Battle(
         val zap = inactiveTurnCount > rules.inactivityTime
         val zapEnergy = if (zap) .1 else 0.0
 
-        for (robot in atRandom(robots)) {
-            robot.performMove(atRandom(robots), zapEnergy)
+        for (robot in atRandom(robots, outerOrder)) {
+            robot.performMove(atRandom(robots, innerOrder), zapEnergy)
         }
         for (robot in robots) {
             robot.updateAfterCollision()
         }
-        for (robot in atRandom(robots)) {
-            robot.performScan(atRandom(robots))
+        for (robot in atRandom(robots, outerOrder)) {
+            robot.performScan(atRandom(robots, innerOrder))
         }
     }
 
     private fun handleDeadRobots() {
-        for (deadRobot in atRandom(deathRobots)) {
+        for (deadRobot in atRandom(deathRobots, outerOrder)) {
             deadRobot.statistics.scoreRobotDeath(robots.count { it.isAlive })
-            for (robot in atRandom(robots)) {
+            for (robot in atRandom(robots, innerOrder)) {
                 if (robot.isAlive) {
                     robot.addEvent(RobotDeathEvent(deadRobot.name))
                     robot.statistics.scoreSurvival()
@@ -216,11 +246,61 @@ class Battle(
         }
     }
 
-    private fun <T> atRandom(list: List<T>): List<T> {
-        val shuffled = ArrayList(list)
-        Collections.shuffle(shuffled, random)
+    // Reused lists for the shuffles of the turns, which saves creating them anew. A list must not be shuffled again
+    // while it is iterated, so nested loops use different ones.
+    private val wakeupOrder = ArrayList<RobotPeer>()
+    private val outerOrder = ArrayList<Any?>()
+    private val innerOrder = ArrayList<RobotPeer>()
+    private val bulletOrder = ArrayList<BulletPeer>()
+
+    private fun <T> atRandom(list: List<T>): List<T> = atRandom(list, ArrayList())
+
+    /** Like `Collections.shuffle(ArrayList(list), random)`, with the same random numbers, but into the given list. */
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> atRandom(list: List<T>, into: ArrayList<in T>): List<T> {
+        val shuffled = into as ArrayList<T>
+        shuffled.clear()
+        shuffled.addAll(list)
+        for (i in shuffled.size downTo 2) {
+            val j = random.nextInt(i)
+            shuffled[j] = shuffled.set(i - 1, shuffled[j])
+        }
         return shuffled
     }
 }
 
 private const val TURNS_DISPLAYED_AFTER_ENDING = 30
+private const val SENTRY_BORDER_SIZE = 100
+
+/** Port of `RobotPeer.compareTo`. */
+private fun compareScores(my: RobotStatistics, his: RobotStatistics): Int {
+    var myScore = my.totalScore
+    var hisScore = his.totalScore
+    if (my.isInRound) {
+        myScore += my.currentScore
+        hisScore += his.currentScore
+    }
+    return if (myScore < hisScore) -1 else if (myScore > hisScore) 1 else 0
+}
+
+/** Appends " (1)", " (2)", ... to names that occur more than once, as Robocode does. */
+internal fun uniqueNames(names: List<String>): List<String> {
+    val counts = names.groupingBy { it }.eachCount()
+    val numbers = HashMap<String, Int>()
+    return names.map { name ->
+        if (counts.getValue(name) > 1) {
+            val number = numbers.merge(name, 1, Int::plus)
+            "$name ($number)"
+        } else {
+            name
+        }
+    }
+}
+
+/** The seed of the random numbers of a robot, which is independent of the random numbers of the battle. */
+private fun robotSeed(battleSeed: Long, robotIndex: Int): Long {
+    var z = battleSeed + (robotIndex + 1) * -0x61c8864680b583ebL
+    z = (z xor (z ushr 30)) * -0x40a7b892e31b1a47L
+    z = (z xor (z ushr 27)) * -0x6b2fb644ecceee15L
+    return z xor (z ushr 31)
+}

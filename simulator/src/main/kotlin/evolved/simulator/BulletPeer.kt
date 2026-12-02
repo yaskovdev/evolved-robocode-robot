@@ -1,6 +1,12 @@
 // Ported from Robocode (https://github.com/robo-code/robocode), Eclipse Public License 1.0.
 package evolved.simulator
 
+import evolved.simulator.host.BulletStatus
+import robocode.Bullet
+import robocode.BulletHitBulletEvent
+import robocode.BulletHitEvent
+import robocode.BulletMissedEvent
+import robocode.HitByBulletEvent
 import java.awt.geom.Line2D
 import kotlin.math.cos
 import kotlin.math.sin
@@ -17,6 +23,7 @@ class BulletPeer internal constructor(
     val heading: Double,
     x: Double,
     y: Double,
+    private val bulletId: Int,
     /** Whether this is Robocode's `ExplosionPeer`: the explosion of a dead robot, shown as a fake bullet. */
     private val isExplosion: Boolean = false,
 ) {
@@ -55,7 +62,8 @@ class BulletPeer internal constructor(
         }
     }
 
-    private fun createBullet() = Bullet(heading, x, y, power, owner.name, victim?.name)
+    // Enemy names are never hidden, so all robots see the same bullet.
+    private fun createBullet() = Bullet(heading, x, y, power, owner.name, victim?.name, isActive, bulletId)
 
     private fun intersect(line: Line2D.Double): Boolean {
         val x1 = line.x1
@@ -147,6 +155,7 @@ class BulletPeer internal constructor(
             }
         }
         updateBulletState()
+        owner.addBulletStatus(BulletStatus(bulletId, x, y, victim?.name, isActive))
     }
 
     private fun updateBulletState() {

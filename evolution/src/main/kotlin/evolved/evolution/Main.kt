@@ -1,13 +1,11 @@
 package evolved.evolution
 
+import evolved.brain.BrainRobot
 import evolved.brain.Genome
 import evolved.simulator.Battle
 import evolved.simulator.BattleRules
 import evolved.simulator.RobotEntry
-import evolved.simulator.SimEvolvedRobot
 import evolved.simulator.TurnListener
-import evolved.simulator.sample.SittingDuck
-import evolved.simulator.sample.Tracker
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -16,9 +14,10 @@ import java.util.Random
 import java.util.concurrent.atomic.LongAdder
 import java.util.stream.IntStream
 
-val OPPONENTS = listOf(
-    RobotEntry("sample.SittingDuck") { SittingDuck() },
-    RobotEntry("sample.Tracker") { Tracker() },
+/** The sample robots of Robocode that the robots evolve against by default. */
+val DEFAULT_OPPONENTS = listOf(
+    "sample.SittingDuck", "sample.Tracker", "sample.Walls", "sample.SpinBot", "sample.Crazy", "sample.RamFire",
+    "sample.Fire", "sample.Corners", "sample.TrackFire", "sample.VelociRobot",
 )
 
 class Settings(args: Array<String>) {
@@ -39,15 +38,16 @@ class Settings(args: Array<String>) {
     val testEvery = int("test-every", 10)
     val maxInitialSize = int("initial-size", 8)
     val seed = values["seed"]?.toLong() ?: System.nanoTime()
+    val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
 }
 
 /** Fitness: the share of the total score the evolved robot takes, averaged over battles. Higher is better. */
-class Evaluator(private val rounds: Int) {
+class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>) {
 
     val turns = LongAdder()
 
     fun evaluate(genome: Genome, opponent: RobotEntry, seed: Long): Double {
-        val evolved = RobotEntry("evolved.EvolvedRobot") { SimEvolvedRobot(genome) }
+        val evolved = RobotEntry.of("evolved.EvolvedRobot", BrainRobot::class.java) { BrainRobot(genome) }
         val listener = TurnListener { turns.increment() }
         val results = Battle(listOf(evolved, opponent), BattleRules(numRounds = rounds), seed, null, listener).run()
         val total = results.sumOf { it.score }
@@ -55,11 +55,11 @@ class Evaluator(private val rounds: Int) {
     }
 
     fun evaluateAll(genomes: List<Genome>, seeds: List<Long>): DoubleArray {
-        val battles = OPPONENTS.size * seeds.size
+        val battles = opponents.size * seeds.size
         val shares = DoubleArray(genomes.size * battles)
         IntStream.range(0, shares.size).parallel().forEach { i ->
             val battle = i % battles
-            shares[i] = evaluate(genomes[i / battles], OPPONENTS[battle / seeds.size], seeds[battle % seeds.size])
+            shares[i] = evaluate(genomes[i / battles], opponents[battle / seeds.size], seeds[battle % seeds.size])
         }
         return DoubleArray(genomes.size) { g -> (0 until battles).sumOf { shares[g * battles + it] } / battles }
     }
@@ -69,7 +69,7 @@ fun main(args: Array<String>) {
     val settings = Settings(args)
     val random = Random(settings.seed)
     val variation = Variation(random)
-    val evaluator = Evaluator(settings.rounds)
+    val evaluator = Evaluator(settings.rounds, settings.opponents)
     val testSeeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
 
     val dir = File("runs/" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")))
@@ -77,6 +77,7 @@ fun main(args: Array<String>) {
     val log = File(dir, "fitness.csv")
     log.writeText("generation,best,mean,best_size,mean_size,test,seconds,turns_per_second\n")
     println("Run ${dir.path}, seed ${settings.seed}, ${Runtime.getRuntime().availableProcessors()} cores")
+    println("Opponents: ${settings.opponents.joinToString(", ")}")
 
     var population = List(settings.population) { variation.randomGenome(settings.maxInitialSize) }
     var bestTest = -1.0

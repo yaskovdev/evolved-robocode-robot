@@ -3,24 +3,34 @@
 An attempt to evolve a [Robocode](https://robocode.sourceforge.io/) robot whose whole behaviour (movement, gun, radar,
 firing) comes from evolution, starting from a blank slate.
 
-The robot is a small register machine (linear genetic programming) with one program per Robocode callback: the main
-loop and the seven events a robot can receive. A program sees only raw values: memory cells, the values of the Robocode
-getters and the fields of the event being handled. It can only do arithmetic and call the Robocode setters. Nothing
-is pre-processed and no behaviour is hard-coded: the evolution has to discover what the values mean, what to remember
-and what to do.
+The robot is a small register machine (linear genetic programming) with one program per Robocode callback: the
+per-turn tick and the seven events a robot can receive. A program sees only raw values: memory cells, the values of the
+Robocode getters and the fields of the event being handled. It can only do arithmetic and call the Robocode setters.
+Nothing is pre-processed and no behaviour is hard-coded: the evolution has to discover what the values mean, what to
+remember and what to do.
+
+The robot, `evolved.brain.BrainRobot` (an `AdvancedRobot`), has no hand-written loop either: its `run()` is empty, so
+Robocode itself calls `execute()` every turn, and the brain runs only from the callbacks: the tick program from the
+`StatusEvent` that Robocode sends every turn, the others from the other events.
 
 ## Modules
 
-- `brain`: the interpreter of the evolved programs (plain Java 8, so the real robot can use it too).
-- `simulator`: a headless, single-threaded port of the classic Robocode engine in Kotlin. Many battles can run in
-  parallel, one per core. It is a faithful port: see [Validation](#validation).
-- `evolution`: the evolution loop. Runs the battles in parallel on all cores (about 12 million turns per second on 14
-  cores) and writes the progress and the champion into `runs/<time>`.
-- `robot`: the real Robocode robot, `evolved.EvolvedRobot`, with the genome of a champion compiled in.
+- `brain`: the interpreter of the evolved programs and `BrainRobot`, the robot that runs them (plain Java 8, so the
+  real robot can use it too).
+- `simulator`: a headless, single-threaded port of the classic Robocode engine (the battle in Kotlin, the robot host in
+  Java). It runs real Robocode robots: see [Real robots in the simulator](#real-robots-in-the-simulator). Many battles
+  can run in parallel, one per core. It is a faithful port: see [Validation](#validation).
+- `evolution`: the evolution loop. Runs the battles in parallel on all cores (about 8 million turns per second on 14
+  cores against the sample robots) and writes the progress and the champion into `runs/<time>`.
+- `robot`: the real Robocode robot, `evolved.EvolvedRobot`, a `BrainRobot` with the genome of a champion compiled in.
+- `opponents`: `nano.txt` lists RoboRumble nano robots; `tools/fetch-opponents.sh` downloads their jars into
+  `opponents/jars`.
 - `validation`: runs the same battles in the simulator and in the real Robocode and compares them turn by turn.
 - `champions`: genomes. `best.genome` is the one compiled into the robot. `tracker-killer.genome` evolved in a
   minute from random programs against SittingDuck and Tracker: it drives in circles, spins the gun (the radar turns
-  with it) and fires at full power whenever it sees the enemy. It beats Tracker in the real Robocode too.
+  with it) and fires at full power whenever it sees the enemy. Both evolved when the robot still had a main loop that
+  ran the tick program and called `execute()`; `best.genome` still wins about 94% of the score against Tracker and
+  almost all of it against SittingDuck without it.
 
 ## Usage
 
@@ -30,6 +40,7 @@ Requires JDK 23. IntelliJ IDEA (Community is enough) opens the project as a Grad
 tools/install-robocode.sh          # downloads Robocode 1.12.0 into robocode-home (only for validation and playing)
 ./gradlew :simulator:test
 ./gradlew :validation:run          # compares the simulator with the real Robocode
+tools/fetch-opponents.sh           # downloads the RoboRumble robots of opponents/nano.txt into opponents/jars
 ./gradlew :evolution:run --args="--population=1000 --battles=5 --rounds=5"
 ./gradlew :robot:deployRobot       # puts evolved.EvolvedRobot into robocode-home/robots
 tools/watch.sh [opponent] [genome] # deploys the robot and opens a battle in the Robocode GUI (default: sample.Tracker)
@@ -38,18 +49,70 @@ tools/watch.sh [opponent] [genome] # deploys the robot and opens a battle in the
 To start Robocode by hand, run `./robocode.sh` from inside `robocode-home`: the script looks for `set_java_options.sh`
 in the current directory.
 
+The evolution fights against the sample robots of Robocode (SittingDuck, Tracker, Walls, SpinBot, Crazy, RamFire,
+Fire, Corners, TrackFire, VelociRobot) by default. `--opponents=` takes a comma-separated list of class names of robots
+on the class path (`sample.Walls`), paths of robot jars (`opponents/jars/mae.Mae1_1.1.jar`), names of robots of
+`opponents/nano.txt` with or without version (`mae.Mae1 1.1`, `mae.Mae1`), or `nano` for all of them. Some robots are
+much slower to simulate than others: e.g. `simonton.GFNano_D` searches its whole history every turn (about 0.1 million
+turns per second).
+
 Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
 `champions/best.genome`.
 
 ## Validation
 
-`./gradlew :validation:run` plays 10-round battles (Tracker vs SittingDuck, Tracker vs Tracker, EvolvedRobot vs
-Tracker and SittingDuck, with three seeds each) in both the simulator and Robocode 1.12.0. It compares the state of
-every robot at the end of every turn. With the same start positions and the same random seed (Robocode's `RANDOMSEED`),
-the simulator reproduces Robocode exactly: the maximum difference is 0.0.
+`./gradlew :validation:run` plays 66 battles in both the simulator and Robocode 1.12.0 and compares the state of every
+robot at the end of every turn: Tracker vs SittingDuck, Tracker vs Tracker, EvolvedRobot vs Tracker and SittingDuck
+(10 rounds, three seeds each); EvolvedRobot vs each of the other sample robots (Walls, SpinBot, Crazy, RamFire, Fire,
+Corners, TrackFire, MyFirstRobot, VelociRobot, MyFirstJuniorRobot, PaintingRobot, Target and `sampleex.Alien`) and vs each of the 14 robots of
+`opponents/nano.txt`, and each of these vs the next one; and a melee. With the same start positions and the same random
+seed (Robocode's `RANDOMSEED`), the simulator reproduces Robocode exactly in all of them: the maximum difference is
+0.0. Pass `-Donly=<part of the title>` to play some of them only, `-Dverbose=1` to see the output of the robots.
 
-Simplifications of the simulator: no teams, droids or sentries, no limits on the number of calls, no skipped turns and
-no custom events. Robots run in the same thread as the battle, so they cannot be slow.
+Robocode itself is not quite deterministic, as its robots run in threads: it skips the turns of robots that are slow,
+e.g. while the JVM warms up, and it sometimes plays a battle differently, e.g. when the thread of a robot that has just
+died is slower than the battle and the robot still gets energy for a bullet hit. The simulator is deterministic and
+plays the usual case, so the validation repeats such battles in Robocode (up to three times).
+
+Simplifications of the simulator: no teams (team messages are not delivered), droids or sentries, no time limits and no
+skipped turns.
+
+## Real robots in the simulator
+
+The simulator runs compiled Robocode robots, written against the real Robocode API (`net.sf.robocode:robocode.api`):
+the sample robots (`net.sf.robocode:robocode.samples`), robot jars, e.g. from the RoboRumble, and `BrainRobot`. A
+`RobotEntry` says how to load a robot: `RobotEntry.fromClasspath("sample.Tracker")`, `RobotEntry.fromJar(file)`,
+`RobotEntry.fromDirectory(dir, className)` or `RobotEntry.of(name, type) { BrainRobot(genome) }`. Robots get the
+names Robocode gives them: the class name, the version from the `.properties` file of a jar (`mae.Mae1 1.1`), `*` for
+robots from class directories, and ` (1)`, ` (2)` for duplicates.
+
+The robot host is a port of Robocode's (the robot proxies, the event manager and the event queue), so robots see the
+same events, in the same order, as in Robocode. A robot runs as a `jdk.internal.vm.Continuation` on the thread of the
+battle, which is why the JVM needs `--add-exports java.base/jdk.internal.vm=ALL-UNNAMED` (the Gradle tasks and the
+start scripts pass it).
+
+As in Robocode, the static fields of a robot are kept between the rounds of a battle, but not between battles: the
+classes of a robot are loaded by a class loader of its own, from bytes that are read once. Robots without static state
+share one class loader; for the others, class loaders are reused for one battle after another, and their classes are
+rewritten (with ASM) so that they initialize their static fields again in the next battle. Robots whose classes cannot
+be rewritten that way (enums, interfaces with state) get a new class loader for every battle, which is slower.
+
+Randomness: the class loader also rewrites calls to `Math.random()` (and `StrictMath.random()`) so that they draw
+from the random number generator of the battle, which is seeded with the seed of the battle. Robocode 1.12.0 does the
+same (it rewrites them to `robocode.util.Utils.getRandom()`, which `RANDOMSEED` seeds), so robots using `Math.random()`
+behave exactly as in Robocode: 10 of the validated RoboRumble robots use it. `new java.util.Random()` gets a seed that
+depends on the seed of the battle and the robot, which makes it deterministic in the simulator, but not the same as in
+Robocode, where it is not seeded. `ThreadLocalRandom` and `SecureRandom` are not deterministic.
+
+Limitations:
+
+- No security: robots run in the same JVM as the simulator, without any sandbox, so only run robots you trust.
+- No preemption: a robot that loops forever without calling the API hangs the battle (Robocode would skip its turns
+  and then stop it). Robocode's limit of 10000 calls of getters (or setters) per turn, after which the robot is
+  disabled, is there, and catches loops that call getters.
+- Robots cannot use threads of their own, and a robot that calls a blocking method of the API (e.g. `execute()` or
+  `ahead()`) inside a `synchronized` block cannot be suspended, so it is disabled as if it had thrown an exception.
+- Data files (`getDataFile()`) go to a temporary directory and are lost after the battle.
 
 ## License
 

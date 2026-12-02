@@ -1,0 +1,31 @@
+# Opponents from the RoboRumble (https://robowiki.net/wiki/RoboRumble/Participants), downloaded by
+# tools/fetch-opponents.sh into opponents/jars (git-ignored). Comments: NanoRumble rank and APS on 2026-12-02.
+# Format: <robot name as in Robocode>,<jar URL>
+# 1, 81.14
+hadur117.nano.Sanara 0.2,https://github.com/lgriffin/Hadur_Robot/releases/download/sanara-v0.2/hadur117.nano.Sanara_0.2.jar
+# 2, 80.71
+jk.sheldor.nano.Yatagan 1.2.3,https://www.dropbox.com/s/wdcugfsjn0g2cmp/jk.sheldor.nano.Yatagan_1.2.3.jar?dl=1
+# 3, 80.18
+nz.jdc.nano.PralDeGuerre 1.2,http://robocode-archive.strangeautomata.com/robots/nz.jdc.nano.PralDeGuerre_1.2.jar
+# 5, 79.10
+mld.jdc.nano.LittleBlackBook 1.0,http://robocode-archive.strangeautomata.com/robots/mld.jdc.nano.LittleBlackBook_1.0.jar
+# 10, 76.63
+nz.jdc.nano.NeophytePattern 1.1,http://robocode-archive.strangeautomata.com/robots/nz.jdc.nano.NeophytePattern_1.1.jar
+# 20, 74.48
+sheldor.nano.SabreuseNano 1.1,https://github.com/sheldor-robocode/jar-files/raw/main/sheldor.nano.SabreuseNano_1.1.jar
+# 35, 71.64
+arthord.NanoSatan Mu,http://robocode-archive.strangeautomata.com/robots/arthord.NanoSatan_Mu.jar
+# 50, 69.75
+simonton.GFNano_D 3.1b,http://robocode-archive.strangeautomata.com/robots/simonton.GFNano_D_3.1b.jar
+# 75, 63.82
+dft.Guppy 1.0,http://robocode-archive.strangeautomata.com/robots/dft.Guppy_1.0.jar
+# 100, 60.37
+mz.Adept 2.65,http://robocode-archive.strangeautomata.com/robots/mz.Adept_2.65.jar
+# 150, 55.26
+jaemcrb.nano.M1Abrams 1.0,https://www.dropbox.com/s/7v52p4nmklid14p/jaemcrb.nano.M1Abrams_1.0.jar?dl=1
+# 189, 49.86: a genetic-programming HaikuBot
+dggp.haiku.gpBot_0 1.1,http://robocode-archive.strangeautomata.com/robots/dggp.haiku.gpBot_0_1.1.jar
+# 200, 47.21
+ua.kiiv.kosyak.robocode.tn1.Tn1 2.0,http://robocode-archive.strangeautomata.com/robots/ua.kiiv.kosyak.robocode.tn1.Tn1_2.0.jar
+# 250, 26.62
+mae.Mae1 1.1,http://robocode-archive.strangeautomata.com/robots/mae.Mae1_1.1.jar
