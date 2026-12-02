@@ -33,11 +33,10 @@ application {
 
 tasks.named<JavaExec>("run") {
     workingDir = rootDir
+    // The genome is a Gradle property (-Pgenome=...), so that the deployed robot and the simulator use the same one.
     dependsOn(":robot:deployRobot")
-}
-
-tasks.named<JavaExec>("run") {
-    System.getProperties().stringPropertyNames().filter { it == "verbose" || it == "genome" || it == "only" }.forEach {
+    systemProperty("genome", providers.gradleProperty("genome").getOrElse("champions/best.genome"))
+    System.getProperties().stringPropertyNames().filter { it == "verbose" || it == "only" }.forEach {
         systemProperty(it, System.getProperty(it))
     }
 }

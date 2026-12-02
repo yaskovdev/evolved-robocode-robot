@@ -14,10 +14,13 @@ and what to do.
 - `brain`: the interpreter of the evolved programs (plain Java 8, so the real robot can use it too).
 - `simulator`: a headless, single-threaded port of the classic Robocode engine in Kotlin. Many battles can run in
   parallel, one per core. It is a faithful port: see [Validation](#validation).
-- `evolution`: the evolution loop (work in progress).
+- `evolution`: the evolution loop. Runs the battles in parallel on all cores (about 12 million turns per second on 14
+  cores) and writes the progress and the champion into `runs/<time>`.
 - `robot`: the real Robocode robot, `evolved.EvolvedRobot`, with the genome of a champion compiled in.
 - `validation`: runs the same battles in the simulator and in the real Robocode and compares them turn by turn.
-- `champions`: genomes. `best.genome` is the one compiled into the robot.
+- `champions`: genomes. `best.genome` is the one compiled into the robot. `tracker-killer.genome` evolved in a
+  minute from random programs against SittingDuck and Tracker: it drives in circles, spins the gun (the radar turns
+  with it) and fires at full power whenever it sees the enemy. It beats Tracker in the real Robocode too.
 
 ## Usage
 
@@ -27,11 +30,12 @@ Requires JDK 23. IntelliJ IDEA (Community is enough) opens the project as a Grad
 tools/install-robocode.sh          # downloads Robocode 1.12.0 into robocode-home (only for validation and playing)
 ./gradlew :simulator:test
 ./gradlew :validation:run          # compares the simulator with the real Robocode
+./gradlew :evolution:run --args="--population=1000 --battles=5 --rounds=5"
 ./gradlew :robot:deployRobot       # puts evolved.EvolvedRobot into robocode-home/robots
 ```
 
-Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` and `-Dgenome=path/to/file.genome` to `:validation:run` to
-use a genome other than `champions/best.genome`.
+Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
+`champions/best.genome`.
 
 ## Validation
 
