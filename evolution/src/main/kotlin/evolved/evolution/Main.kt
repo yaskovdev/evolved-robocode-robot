@@ -38,6 +38,7 @@ class Settings(args: Array<String>) {
     val testEvery = int("test-every", 10)
     val maxInitialSize = int("initial-size", 8)
     val seed = values["seed"]?.toLong() ?: System.nanoTime()
+    val evaluate = values["evaluate"]
     val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
 }
 
@@ -65,8 +66,21 @@ class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>
     }
 }
 
+/** Prints the score share of a genome against each opponent, like the APS of the RoboRumble with `--rounds=35`. */
+fun evaluate(genomeFile: File, settings: Settings) {
+    val genome = Genome.parse(genomeFile.readText())
+    val seeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
+    val shares = settings.opponents.map { opponent ->
+        val share = Evaluator(settings.rounds, listOf(opponent)).evaluateAll(listOf(genome), seeds)[0]
+        println(String.format(Locale.ROOT, "%6.2f%%  %s", 100 * share, opponent))
+        share
+    }
+    println(String.format(Locale.ROOT, "%6.2f%%  average over %d opponents", 100 * shares.average(), shares.size))
+}
+
 fun main(args: Array<String>) {
     val settings = Settings(args)
+    settings.evaluate?.let { return evaluate(File(it), settings) }
     val random = Random(settings.seed)
     val variation = Variation(random)
     val evaluator = Evaluator(settings.rounds, settings.opponents)

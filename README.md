@@ -42,6 +42,7 @@ tools/install-robocode.sh          # downloads Robocode 1.12.0 into robocode-hom
 ./gradlew :validation:run          # compares the simulator with the real Robocode
 tools/fetch-opponents.sh           # downloads the RoboRumble robots of opponents/nano.txt into opponents/jars
 ./gradlew :evolution:run --args="--population=1000 --battles=5 --rounds=5"
+./gradlew :evolution:run --args="--evaluate=champions/best.genome --opponents=nano --rounds=35 --test-battles=10"
 ./gradlew :robot:deployRobot       # puts evolved.EvolvedRobot into robocode-home/robots
 tools/watch.sh [opponent] [genome] # deploys the robot and opens a battle in the Robocode GUI (default: sample.Tracker)
 ```
