@@ -60,6 +60,13 @@ on the class path (`sample.Walls`), paths of robot jars (`opponents/jars/mae.Mae
 much slower to simulate than others: e.g. `simonton.GFNano_D` searches its whole history every turn (about 0.1 million
 turns per second).
 
+Selection is a tournament on the average score share by default. `--selection=lexicase` switches to epsilon-lexicase
+selection, which keeps the robots that are the best against some of the opponents even if they are poor on average.
+`--islands=N` splits the population into N islands that evolve separately; every `--migrate-every` generations the
+best `--migrants` of each island join the next one. Every run directory keeps its arguments (`args.txt`) and the
+current population (`population.txt`, `state.txt`), so an interrupted run continues with `--resume=runs/<run>`;
+arguments given together with `--resume` override the saved ones (e.g. `--generations=` to run longer).
+
 Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
 `champions/best.genome`.
 
