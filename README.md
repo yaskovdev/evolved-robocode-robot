@@ -46,6 +46,7 @@ tools/install-robocode.sh          # downloads Robocode 1.12.0 into robocode-hom
 tools/fetch-opponents.sh           # downloads the RoboRumble robots of opponents/nano.txt into opponents/jars
 ./gradlew :evolution:run --args="--population=1000 --battles=5 --rounds=5"
 ./gradlew :evolution:run --args="--evaluate=champions/best.genome --opponents=nano --rounds=35 --test-battles=10"
+./gradlew :evolution:run --args="--simplify=champions/best.genome --test-battles=5" # drops the instructions that change nothing
 ./gradlew :robot:deployRobot       # puts evolved.EvolvedRobot into robocode-home/robots
 tools/plot-fitness.py runs/<run> [runs/<other run> ...] # charts the fitness of a run or compares runs
 tools/watch.sh [opponent] [genome] # opens a battle in the Robocode GUI; opponent: sample class or robot from opponents/*.txt

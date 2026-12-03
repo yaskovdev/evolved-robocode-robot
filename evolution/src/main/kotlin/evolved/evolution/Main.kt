@@ -47,6 +47,7 @@ class Settings(args: Array<String>) {
     val maxInitialSize = int("initial-size", 8)
     val seed = values["seed"]?.toLong() ?: System.nanoTime()
     val evaluate = values["evaluate"]
+    val simplify = values["simplify"]
     val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
 
     init {
@@ -155,6 +156,7 @@ fun main(args: Array<String>) {
             args.filterNot { it.startsWith("--resume=") }).toTypedArray()
     )
     settings.evaluate?.let { return evaluate(File(it), settings) }
+    settings.simplify?.let { return simplify(File(it), settings) }
     val evaluator = Evaluator(settings.rounds, settings.opponents)
     val testSeeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
     val islandSize = settings.population / settings.islands
