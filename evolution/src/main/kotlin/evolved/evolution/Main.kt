@@ -163,6 +163,9 @@ fun main(args: Array<String>) {
 
     val dir = resume ?: File("runs/" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")))
     val log = File(dir, "fitness.csv")
+    // The score share against each opponent: the mean of the population every generation and the champion candidate
+    // whenever it is tested, to see against whom the evolution makes progress.
+    val opponentLog = File(dir, "opponents.csv")
     val state = File(dir, "state.txt")
     val populationFile = File(dir, "population.txt")
     var population: List<Genome>
@@ -182,6 +185,9 @@ fun main(args: Array<String>) {
         log.writeText("generation,best,mean,best_size,mean_size,test,seconds,turns_per_second\n")
         val variation = Variation(Random(settings.seed))
         population = List(settings.population) { variation.randomGenome(settings.maxInitialSize) }
+    }
+    if (!opponentLog.exists()) {
+        opponentLog.writeText("generation,kind," + settings.opponents.joinToString(",") { "\"$it\"" } + "\n")
     }
     println("Run ${dir.path}, seed ${settings.seed}, ${Runtime.getRuntime().availableProcessors()} cores")
     println("Opponents: ${settings.opponents.joinToString(", ")}")
@@ -208,8 +214,10 @@ fun main(args: Array<String>) {
         if (generation % settings.testEvery == 0 || generation == settings.generations - 1) {
             // The best of every island is tested, as the islands may have found different ways to fight.
             val candidates = islands.map { population[it[0]] }
-            val tests = evaluator.evaluateAll(candidates, testSeeds).map { it.average() }
+            val testScores = evaluator.evaluateAll(candidates, testSeeds)
+            val tests = testScores.map { it.average() }
             val winner = tests.indices.maxBy { tests[it] }
+            opponentLog.appendText("$generation,test," + testScores[winner].joinToString(",") + "\n")
             test = tests[winner]
             if (test > bestTest) {
                 bestTest = test
@@ -226,6 +234,8 @@ fun main(args: Array<String>) {
         val turnsPerSecond = (evaluator.turns.sum() - turnsBefore) / seconds
         val mean = fitness.average()
         val meanSize = population.map { it.size() }.average()
+        val meanScores = DoubleArray(settings.opponents.size) { o -> scores.sumOf { it[o] } / scores.size }
+        opponentLog.appendText("$generation,mean," + meanScores.joinToString(",") + "\n")
         log.appendText(
             "$generation,${fitness[ranking[0]]},$mean,${best.size()},$meanSize,${if (test.isNaN()) "" else test}," +
                 "$seconds,$turnsPerSecond\n"
