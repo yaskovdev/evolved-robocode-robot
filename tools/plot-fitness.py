@@ -3,7 +3,8 @@
 
 One run: best, mean and test fitness and the genome sizes, saved as runs/<run>/fitness.png, and, if the run has
 runs/<run>/opponents.csv, the mean score share of the population against each opponent, saved as
-runs/<run>/opponents.png.
+runs/<run>/opponents.png, and, if the run has a hall of fame, how the population does against it, saved as
+runs/<run>/hall.png.
 Several runs: their test fitness on one chart, saved as runs/compare.png (or the file given with -o).
 
     tools/plot-fitness.py runs/20261203-024344
@@ -19,6 +20,12 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+
+
+def read_csv(path):
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
+    return {name: [float(r[name]) for r in rows] for name in rows[0]} if rows else {}
 
 
 def read(run):
@@ -75,6 +82,24 @@ def plot_opponents(run, out):
     return True
 
 
+def plot_hall(run, out):
+    data = read_csv(os.path.join(run, "hall.csv"))
+    fig, ax = plt.subplots(figsize=(11, 6))
+    ax.plot(data["generation"], data["mean_vs_hall"], label="population mean vs hall")
+    ax.plot(data["generation"], data["best_vs_hall"], alpha=0.5, label="best vs hall")
+    ax.set_xlabel("generation")
+    ax.set_ylabel("score share against the hall of fame")
+    ax.grid(alpha=0.3)
+    size = ax.twinx()
+    size.plot(data["generation"], data["hall_size"], color="grey", alpha=0.6, label="hall size")
+    size.set_ylabel("robots in the hall")
+    lines = ax.get_legend_handles_labels()[0] + size.get_legend_handles_labels()[0]
+    ax.legend(lines, [l.get_label() for l in lines], loc="lower right")
+    ax.set_title(os.path.basename(os.path.normpath(run)) + ": hall of fame")
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
 def plot_compare(runs, out):
     fig, ax = plt.subplots(figsize=(11, 6))
     for run in runs:
@@ -101,6 +126,12 @@ def main():
             print(opponents)
             if not args.no_open and sys.platform == "darwin":
                 subprocess.run(["open", opponents])
+        if os.path.exists(os.path.join(args.runs[0], "hall.csv")):
+            hall = os.path.join(args.runs[0], "hall.png")
+            plot_hall(args.runs[0], hall)
+            print(hall)
+            if not args.no_open and sys.platform == "darwin":
+                subprocess.run(["open", hall])
     else:
         out = args.output or os.path.join(os.path.dirname(os.path.normpath(args.runs[0])), "compare.png")
         plot_compare(args.runs, out)

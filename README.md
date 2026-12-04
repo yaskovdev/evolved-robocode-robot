@@ -68,6 +68,9 @@ selection, which keeps the robots that are the best against some of the opponent
 best `--migrants` of each island join the next one. Every run directory keeps its arguments (`args.txt`) and the
 current population (`population.txt`, `state.txt`), so an interrupted run continues with `--resume=runs/<run>`;
 arguments given together with `--resume` override the saved ones (e.g. `--generations=` to run longer).
+`--hall-every=N` keeps a hall of fame: every N generations the best robot joins it for good, and `--hall-sample`
+(10 by default) random members of it fight the population together with the opponents, so that the evolution also has
+to beat its own champions. The log and the test count only the opponents.
 
 Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
 `champions/best.genome`.

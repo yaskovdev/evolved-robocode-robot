@@ -40,6 +40,8 @@ class Settings(args: Array<String>) {
     val islands = int("islands", 1)
     val migrateEvery = int("migrate-every", 10)
     val migrants = int("migrants", 5)
+    val hallEvery = int("hall-every", 0)
+    val hallSample = int("hall-sample", 10)
     val battlesPerOpponent = int("battles", 2)
     val rounds = int("rounds", 3)
     val testBattlesPerOpponent = int("test-battles", 20)
@@ -60,15 +62,10 @@ class Settings(args: Array<String>) {
 }
 
 /** Fitness: the share of the total score the evolved robot takes, averaged over battles. Higher is better. */
-class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>) {
-
-    val turns = LongAdder()
+class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>, val turns: LongAdder = LongAdder()) {
 
     fun evaluate(genome: Genome, opponent: RobotEntry, seed: Long): Double {
-        val evolved = RobotEntry.perBattle("evolved.EvolvedRobot", BrainRobot::class.java) {
-            val longTerm = DoubleArray(Brain.LONG_TERM)
-            ({ BrainRobot(genome, longTerm) })
-        }
+        val evolved = evolvedRobot("evolved.EvolvedRobot", genome)
         val listener = TurnListener { turns.increment() }
         val results = Battle(listOf(evolved, opponent), BattleRules(numRounds = rounds), seed, null, listener).run()
         val total = results.sumOf { it.score }
@@ -89,6 +86,12 @@ class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>
             }
         }
     }
+}
+
+/** A robot driven by an evolved genome, with its own long-term memory in every battle. */
+fun evolvedRobot(name: String, genome: Genome): RobotEntry = RobotEntry.perBattle(name, BrainRobot::class.java) {
+    val longTerm = DoubleArray(Brain.LONG_TERM)
+    ({ BrainRobot(genome, longTerm) })
 }
 
 /** Prints the score share of a genome against each opponent, like the APS of the RoboRumble with `--rounds=35`. */
@@ -168,6 +171,13 @@ fun main(args: Array<String>) {
     val opponentLog = File(dir, "opponents.csv")
     val state = File(dir, "state.txt")
     val populationFile = File(dir, "population.txt")
+    // The hall of fame: every `--hall-every` generations the best robot joins it for good, and a sample of it fights
+    // the population together with the fixed opponents, so that the evolution also has to beat its own champions.
+    val hallDir = File(dir, "hall")
+    val hallLog = File(dir, "hall.csv")
+    val hall = (hallDir.listFiles { f -> f.name.endsWith(".genome") } ?: emptyArray())
+        .sortedBy { it.name }
+        .mapTo(ArrayList()) { evolvedRobot("hall.Gen" + it.name.removeSuffix(".genome").toInt(), Genome.parse(it.readText())) }
     var population: List<Genome>
     var firstGeneration = 0
     var bestTest = -1.0
@@ -201,9 +211,13 @@ fun main(args: Array<String>) {
         // Everybody plays the same battles in a generation, but the battles change from generation to generation, so
         // that the robots cannot specialise on a few start positions.
         val seeds = List(settings.battlesPerOpponent) { random.nextLong() }
-        val scores = evaluator.evaluateAll(population, seeds)
+        val sample = hall.shuffled(random).take(settings.hallSample)
+        val scores = Evaluator(settings.rounds, settings.opponents + sample, evaluator.turns).evaluateAll(population, seeds)
         // Ties are broken in favour of smaller genomes, which keeps the bloat down.
         val fitness = DoubleArray(population.size) { scores[it].average() - 1e-6 * population[it].size() }
+        // The log only counts the fixed opponents, so that it stays comparable with the runs without the hall.
+        val fixed = settings.opponents.size
+        val fixedFitness = DoubleArray(population.size) { scores[it].copyOf(fixed).average() }
         val islands = List(settings.islands) { i ->
             IntArray(islandSize) { i * islandSize + it }.sortedByDescending { fitness[it] }
         }
@@ -232,18 +246,30 @@ fun main(args: Array<String>) {
 
         val seconds = (System.nanoTime() - start) / 1e9
         val turnsPerSecond = (evaluator.turns.sum() - turnsBefore) / seconds
-        val mean = fitness.average()
+        val mean = fixedFitness.average()
         val meanSize = population.map { it.size() }.average()
-        val meanScores = DoubleArray(settings.opponents.size) { o -> scores.sumOf { it[o] } / scores.size }
+        val meanScores = DoubleArray(fixed) { o -> scores.sumOf { it[o] } / scores.size }
+        if (sample.isNotEmpty()) {
+            if (!hallLog.exists()) {
+                hallLog.writeText("generation,hall_size,mean_vs_hall,best_vs_hall\n")
+            }
+            val vsHall = { g: Int -> scores[g].copyOfRange(fixed, scores[g].size).average() }
+            hallLog.appendText("$generation,${hall.size},${population.indices.sumOf(vsHall) / population.size},${vsHall(ranking[0])}\n")
+        }
+        if (settings.hallEvery > 0 && generation % settings.hallEvery == 0) {
+            hallDir.mkdirs()
+            File(hallDir, "%06d.genome".format(generation)).writeText(best.format())
+            hall += evolvedRobot("hall.Gen$generation", best)
+        }
         opponentLog.appendText("$generation,mean," + meanScores.joinToString(",") + "\n")
         log.appendText(
-            "$generation,${fitness[ranking[0]]},$mean,${best.size()},$meanSize,${if (test.isNaN()) "" else test}," +
+            "$generation,${fixedFitness[ranking[0]]},$mean,${best.size()},$meanSize,${if (test.isNaN()) "" else test}," +
                 "$seconds,$turnsPerSecond\n"
         )
         println(
             String.format(
                 Locale.ROOT, "gen %d: best %.4f mean %.4f size %d/%.1f%s (%.1f s, %.0f turns/s)",
-                generation, fitness[ranking[0]], mean, best.size(), meanSize,
+                generation, fixedFitness[ranking[0]], mean, best.size(), meanSize,
                 if (test.isNaN()) "" else String.format(Locale.ROOT, " test %.4f", test), seconds, turnsPerSecond,
             )
         )
