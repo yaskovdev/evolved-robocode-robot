@@ -36,21 +36,46 @@ public final class Network {
 
     /** Computes {@code out} from {@code in}, both in [-1, 1]; {@code h} is scratch space of {@link #hidden} values. */
     public void forward(double[] in, double[] h, double[] out) {
-        final double[] w = weights;
-        int k = 0;
-        for (int j = 0; j < hidden; j++) {
-            double sum = w[k++];
-            for (int i = 0; i < INPUTS; i++) {
-                sum += w[k++] * in[i];
+        layer(weights, 0, in, INPUTS, h, hidden);
+        layer(weights, (INPUTS + 1) * hidden, h, hidden, out, OUTPUTS);
+    }
+
+    /**
+     * Computes {@code out[j] = tanh(w[j0] + w[j0 + 1] * in[0] + ...)}, with {@code j0 = offset + j * (n + 1)}, adding up
+     * the terms of each unit in this order, but four units at a time: a single chain of additions waits for each of
+     * them, while four independent chains keep the processor busy.
+     */
+    private static void layer(double[] w, int offset, double[] in, int n, double[] out, int units) {
+        final int row = n + 1;
+        int j = 0;
+        for (; j + 3 < units; j += 4) {
+            final int k0 = offset + j * row;
+            final int k1 = k0 + row;
+            final int k2 = k1 + row;
+            final int k3 = k2 + row;
+            double s0 = w[k0];
+            double s1 = w[k1];
+            double s2 = w[k2];
+            double s3 = w[k3];
+            for (int i = 1; i <= n; i++) {
+                final double x = in[i - 1];
+                s0 += w[k0 + i] * x;
+                s1 += w[k1 + i] * x;
+                s2 += w[k2 + i] * x;
+                s3 += w[k3 + i] * x;
             }
-            h[j] = tanh(sum);
+            out[j] = tanh(s0);
+            out[j + 1] = tanh(s1);
+            out[j + 2] = tanh(s2);
+            out[j + 3] = tanh(s3);
         }
-        for (int o = 0; o < OUTPUTS; o++) {
-            double sum = w[k++];
-            for (int j = 0; j < hidden; j++) {
-                sum += w[k++] * h[j];
+        for (; j < units; j++) {
+            final int k = offset + j * row;
+            double sum = w[k];
+            for (int i = 1; i <= n; i++) {
+                sum += w[k + i] * in[i - 1];
             }
-            out[o] = tanh(sum);
+            out[j] = tanh(sum);
         }
     }
 
