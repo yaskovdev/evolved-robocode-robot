@@ -11,6 +11,7 @@ import org.objectweb.asm.Type;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -20,8 +21,8 @@ import java.util.List;
  * the methods of {@link RobotRandom}.</li>
  * <li>{@code new java.util.Random()} is replaced with {@code new java.util.Random(RobotRandom.nextSeed())}.</li>
  * <li>{@code System.out} and {@code System.err} are replaced with the streams of {@link RobotConsole}.</li>
- * <li>{@code StringBuffer.lastIndexOf(String, int)} is replaced with the faster, but equivalent,
- * {@link RobotStrings#lastIndexOf}.</li>
+ * <li>{@code StringBuffer.lastIndexOf(String, int)} is replaced with the faster, but equivalent for these robots,
+ * {@link RobotStrings#lastIndexOf} in the classes of {@link RobotStrings#APPEND_ONLY}.</li>
  * </ul>
  * And so that the classes can be used for one battle after another, as if they were loaded anew for each battle: a
  * class with static state (static fields or a static initializer) gets its static initializer moved into a method,
@@ -182,11 +183,13 @@ final class RobotClassRewriter {
 
 		private final RobotSource source;
 		private final String className;
+		private final boolean appendOnly;
 
 		Rewriter(MethodVisitor next, RobotSource source, String className) {
 			super(Opcodes.ASM9, next);
 			this.source = source;
 			this.className = className;
+			this.appendOnly = Arrays.asList(RobotStrings.APPEND_ONLY).contains(className);
 		}
 
 		/** Initializes the class again for the current battle where the JVM would initialize it. */
@@ -233,7 +236,7 @@ final class RobotClassRewriter {
 					&& descriptor.equals("()V")) {
 				super.visitMethodInsn(Opcodes.INVOKESTATIC, RANDOM, "nextSeed", "()J", false);
 				super.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name, "(J)V", false);
-			} else if (opcode == Opcodes.INVOKEVIRTUAL && owner.equals("java/lang/StringBuffer")
+			} else if (opcode == Opcodes.INVOKEVIRTUAL && appendOnly && owner.equals("java/lang/StringBuffer")
 					&& name.equals("lastIndexOf") && descriptor.equals("(Ljava/lang/String;I)I")) {
 				super.visitMethodInsn(Opcodes.INVOKESTATIC, STRINGS, "lastIndexOf",
 						"(Ljava/lang/StringBuffer;Ljava/lang/String;I)I", false);
