@@ -3,6 +3,8 @@ package evolved.evolution
 import evolved.brain.Brain
 import evolved.brain.BrainRobot
 import evolved.brain.Genome
+import evolved.brain.Network
+import evolved.brain.NetworkRobot
 import evolved.simulator.Battle
 import evolved.simulator.BattleRules
 import evolved.simulator.RobotEntry
@@ -32,7 +34,9 @@ class Settings(args: Array<String>) {
 
     private fun int(key: String, default: Int) = values[key]?.toInt() ?: default
 
-    val population = int("population", 1000)
+    /** `program`: the register machine of [Genome], evolved by GP; `network`: a [Network], evolved by sep-CMA-ES. */
+    val brain = values["brain"] ?: "program"
+    val population = int("population", if (brain == "network") 100 else 1000)
     val generations = int("generations", 300)
     val selection = values["selection"] ?: "tournament"
     val tournament = int("tournament", 7)
@@ -54,9 +58,15 @@ class Settings(args: Array<String>) {
     val seed = values["seed"]?.toLong() ?: System.nanoTime()
     val evaluate = values["evaluate"]
     val simplify = values["simplify"]
+    val hidden = int("hidden", 16)
+    val sigma = values["sigma"]?.toDouble() ?: 0.5
     val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
 
     init {
+        require(brain == "program" || brain == "network") { "Unknown brain $brain" }
+        require(brain == "program" || (novelty == 0 && hallEvery == 0 && islands == 1)) {
+            "The network brain evolves without the novelty search, the hall of fame and islands"
+        }
         require(selection == "tournament" || selection == "lexicase") { "Unknown selection $selection" }
         require(novelty == 0 || selection == "lexicase") { "The novelty search works with the lexicase selection" }
         require(population % islands == 0) { "The population must divide into $islands islands" }
@@ -69,8 +79,7 @@ class Settings(args: Array<String>) {
 /** Fitness: the share of the total score the evolved robot takes, averaged over battles. Higher is better. */
 class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>, val turns: LongAdder = LongAdder()) {
 
-    fun evaluate(genome: Genome, opponent: RobotEntry, seed: Long, recorder: BehaviourRecorder? = null): Double {
-        val evolved = evolvedRobot("evolved.EvolvedRobot", genome)
+    fun evaluate(evolved: RobotEntry, opponent: RobotEntry, seed: Long, recorder: BehaviourRecorder? = null): Double {
         val listener = recorder ?: TurnListener { turns.increment() }
         val results = Battle(listOf(evolved, opponent), BattleRules(numRounds = rounds), seed, null, listener).run()
         val total = results.sumOf { it.score }
@@ -84,26 +93,30 @@ class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>
      * Same as the other [evaluateAll], and also fills `behaviours[genome]` with the behaviour of each genome, averaged
      * over all its battles.
      */
-    fun evaluateAll(genomes: List<Genome>, seeds: List<Long>, behaviours: Array<DoubleArray>?): Array<DoubleArray> {
+    fun evaluateAll(genomes: List<Genome>, seeds: List<Long>, behaviours: Array<DoubleArray>?): Array<DoubleArray> =
+        evaluateRobots(genomes.map { evolvedRobot("evolved.EvolvedRobot", it) }, seeds, behaviours)
+
+    /** Like [evaluateAll], for any robots, e.g. [networkRobot]s. */
+    fun evaluateRobots(robots: List<RobotEntry>, seeds: List<Long>, behaviours: Array<DoubleArray>? = null): Array<DoubleArray> {
         val battles = opponents.size * seeds.size
-        val shares = DoubleArray(genomes.size * battles)
+        val shares = DoubleArray(robots.size * battles)
         val recorded = if (behaviours != null) arrayOfNulls<DoubleArray>(shares.size) else null
         IntStream.range(0, shares.size).parallel().forEach { i ->
             val battle = i % battles
             val recorder = if (recorded != null) BehaviourRecorder(turns) else null
-            shares[i] = evaluate(genomes[i / battles], opponents[battle / seeds.size], seeds[battle % seeds.size], recorder)
+            shares[i] = evaluate(robots[i / battles], opponents[battle / seeds.size], seeds[battle % seeds.size], recorder)
             if (recorder != null) {
                 recorded!![i] = recorder.behaviour()
             }
         }
         if (behaviours != null) {
-            for (g in genomes.indices) {
+            for (g in robots.indices) {
                 behaviours[g] = DoubleArray(BehaviourRecorder.NAMES.size) { d ->
                     (0 until battles).sumOf { recorded!![g * battles + it]!![d] } / battles
                 }
             }
         }
-        return Array(genomes.size) { g ->
+        return Array(robots.size) { g ->
             DoubleArray(opponents.size) { o ->
                 (0 until seeds.size).sumOf { shares[g * battles + o * seeds.size + it] } / seeds.size
             }
@@ -117,12 +130,24 @@ fun evolvedRobot(name: String, genome: Genome): RobotEntry = RobotEntry.perBattl
     ({ BrainRobot(genome, longTerm) })
 }
 
-/** Prints the score share of a genome against each opponent, like the APS of the RoboRumble with `--rounds=35`. */
+/** A robot driven by an evolved network. */
+fun networkRobot(name: String, network: Network): RobotEntry =
+    RobotEntry.of(name, NetworkRobot::class.java) { NetworkRobot(network) }
+
+/**
+ * Prints the score share of a genome or a network against each opponent, like the APS of the RoboRumble with
+ * `--rounds=35`.
+ */
 fun evaluate(genomeFile: File, settings: Settings) {
-    val genome = Genome.parse(genomeFile.readText())
+    val text = genomeFile.readText()
+    val robot = if (Network.isNetwork(text)) {
+        networkRobot("evolved.EvolvedRobot", Network.parse(text))
+    } else {
+        evolvedRobot("evolved.EvolvedRobot", Genome.parse(text))
+    }
     val seeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
     val shares = settings.opponents.map { opponent ->
-        val share = Evaluator(settings.rounds, listOf(opponent)).evaluateAll(listOf(genome), seeds)[0][0]
+        val share = Evaluator(settings.rounds, listOf(opponent)).evaluateRobots(listOf(robot), seeds)[0][0]
         println(String.format(Locale.ROOT, "%6.2f%%  %s", 100 * share, opponent))
         share
     }
@@ -137,7 +162,7 @@ fun parsePopulation(text: String): List<Genome> =
     text.split(Regex("(?m)^(?=$GENOME_HEADER)")).filter { it.isNotBlank() }.map { Genome.parse(it) }
 
 /** Writes atomically, so that a run killed in the middle of writing can still be resumed. */
-private fun File.writeAtomically(text: String) {
+fun File.writeAtomically(text: String) {
     val tmp = File(parentFile, "$name.tmp")
     tmp.writeText(text)
     Files.move(tmp.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
@@ -183,6 +208,9 @@ fun main(args: Array<String>) {
     )
     settings.evaluate?.let { return evaluate(File(it), settings) }
     settings.simplify?.let { return simplify(File(it), settings) }
+    if (settings.brain == "network") {
+        return evolveNetworks(settings, resume)
+    }
     val evaluator = Evaluator(settings.rounds, settings.opponents)
     val testSeeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
     val islandSize = settings.population / settings.islands

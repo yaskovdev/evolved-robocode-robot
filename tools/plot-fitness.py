@@ -49,9 +49,18 @@ def plot_run(run, out):
     fitness.set_ylabel("fitness (score share)")
     fitness.grid(alpha=0.3)
     size = fitness.twinx()
-    size.plot(*points(data, "best_size"), color="grey", alpha=0.4, linewidth=0.8, label="best size")
-    size.plot(*points(data, "mean_size"), color="black", alpha=0.4, linewidth=0.8, label="mean size")
-    size.set_ylabel("instructions")
+    cma = os.path.join(run, "cma.csv")
+    if os.path.exists(cma):
+        # A network run (sep-CMA-ES): the step size and the spread of the weights instead of the program sizes.
+        steps = read_csv(cma)
+        size.plot(steps["generation"], steps["sigma"], color="black", alpha=0.4, linewidth=0.8, label="sigma")
+        size.plot(steps["generation"], steps["median_deviation"], color="grey", alpha=0.4, linewidth=0.8,
+                  label="median weight deviation")
+        size.set_ylabel("step size")
+    else:
+        size.plot(*points(data, "best_size"), color="grey", alpha=0.4, linewidth=0.8, label="best size")
+        size.plot(*points(data, "mean_size"), color="black", alpha=0.4, linewidth=0.8, label="mean size")
+        size.set_ylabel("instructions")
     lines = fitness.get_legend_handles_labels()[0] + size.get_legend_handles_labels()[0]
     fitness.legend(lines, [l.get_label() for l in lines], loc="lower right")
     fitness.set_title(os.path.basename(os.path.normpath(run)))

@@ -18,14 +18,15 @@ Robocode itself calls `execute()` every turn, and the brain runs only from the c
 
 ## Modules
 
-- `brain`: the interpreter of the evolved programs and `BrainRobot`, the robot that runs them (plain Java 8, so the
-  real robot can use it too).
+- `brain`: the interpreter of the evolved programs and `BrainRobot`, the robot that runs them, and `NetworkRobot`, the
+  robot driven by an evolved neural network (plain Java 8, so the real robot can use them too).
 - `simulator`: a headless, single-threaded port of the classic Robocode engine (the battle in Kotlin, the robot host in
   Java). It runs real Robocode robots: see [Real robots in the simulator](#real-robots-in-the-simulator). Many battles
   can run in parallel, one per core. It is a faithful port: see [Validation](#validation).
 - `evolution`: the evolution loop. Runs the battles in parallel on all cores (about 8 million turns per second on 14
   cores against the sample robots) and writes the progress and the champion into `runs/<time>`.
-- `robot`: the real Robocode robot, `evolved.EvolvedRobot`, a `BrainRobot` with the genome of a champion compiled in.
+- `robot`: the real Robocode robot, `evolved.EvolvedRobot`, a `BrainRobot` with the genome of a champion compiled in
+  (or a `NetworkRobot` with a network).
 - `opponents`: `nano.txt` lists RoboRumble nano robots; `tools/fetch-opponents.sh` downloads their jars into
   `opponents/jars`.
 - `validation`: runs the same battles in the simulator and in the real Robocode and compares them turn by turn.
@@ -78,8 +79,18 @@ error and how much it leads the target), and the novelty of a robot is the mean 
 generation, at most `--archive-size`). The novelty is one more lexicase case, repeated K times: when it comes first,
 unusual robots survive, and the next cases keep those of them that are good against some opponents.
 
-Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
-`champions/best.genome`.
+`--brain=network` evolves a neural network instead of a program: `evolved.brain.NetworkRobot` runs a network with one
+hidden layer of `--hidden` (16) `tanh` units and 4 outputs fed back as inputs on the next turn (memory) once per turn,
+after the events of the turn. Its 30 sensors are the robot status, the last scan (the enemy's bearing relative to the
+body, gun and radar, distance, velocity across and along the line to it, energy and its last drop, how old the scan
+is) and the events of the turn, scaled to about [-1, 1]; its outputs set every actuator (move, turns, maximum
+velocity, fire and its power, the adjust flags). The weights (781 with 16 hidden units) evolve with separable CMA-ES:
+every generation `--population` (100 by default) networks sampled around the mean fight the same battles, and the
+distribution moves towards the better ones, starting from zero weights with the step size `--sigma` (0.5). The mean is
+tested and becomes `champion.network`; `cma.txt` keeps the state for `--resume`, `cma.csv` the step sizes.
+
+Pass `-Pgenome=path/to/file.genome` (or a `.network`) to `:robot:deployRobot` or `:validation:run` to use a genome
+other than `champions/best.genome`. `--evaluate` takes networks too.
 
 ## Validation
 

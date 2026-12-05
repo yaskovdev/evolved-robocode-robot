@@ -2,7 +2,8 @@ plugins {
     java
 }
 
-// The real robot for Robocode: EvolvedRobot plus the brain sources plus the genome compiled in as a constant.
+// The real robot for Robocode: EvolvedRobot plus the brain sources plus the genome (or network) compiled in as a
+// constant. EvolvedRobot is generated: a BrainRobot for a genome, a NetworkRobot for a network.
 // Robocode itself is not on Maven Central in this version, so it is taken from the local installation
 // (see tools/install-robocode.sh).
 
@@ -26,9 +27,10 @@ val generateGenome by tasks.registering {
         val literal = text.lines().joinToString(" +\n            ") {
             "\"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\\n\""
         }
-        val file = output.get().file("evolved/EvolvedGenome.java").asFile
-        file.parentFile.mkdirs()
-        file.writeText(
+        val isNetwork = text.startsWith("evolved-network")
+        val genome = output.get().file("evolved/EvolvedGenome.java").asFile
+        genome.parentFile.mkdirs()
+        genome.writeText(
             """
             |package evolved;
             |
@@ -42,6 +44,46 @@ val generateGenome by tasks.registering {
             |}
             |""".trimMargin()
         )
+        val robot = if (isNetwork) {
+            """
+            |package evolved;
+            |
+            |import evolved.brain.Network;
+            |import evolved.brain.NetworkRobot;
+            |
+            |/** The evolved robot for Robocode: a {@link NetworkRobot} with the evolved network compiled in. Generated. */
+            |public class EvolvedRobot extends NetworkRobot {
+            |
+            |    private static final Network NETWORK = Network.parse(EvolvedGenome.TEXT);
+            |
+            |    public EvolvedRobot() {
+            |        super(NETWORK);
+            |    }
+            |}
+            |""".trimMargin()
+        } else {
+            """
+            |package evolved;
+            |
+            |import evolved.brain.Brain;
+            |import evolved.brain.BrainRobot;
+            |import evolved.brain.Genome;
+            |
+            |/** The evolved robot for Robocode: a {@link BrainRobot} with the evolved genome compiled in. Generated. */
+            |public class EvolvedRobot extends BrainRobot {
+            |
+            |    private static final Genome GENOME = Genome.parse(EvolvedGenome.TEXT);
+            |
+            |    /** Static, so kept between the rounds of a battle; Robocode loads the class anew for every battle. */
+            |    private static final double[] LONG_TERM = new double[Brain.LONG_TERM];
+            |
+            |    public EvolvedRobot() {
+            |        super(GENOME, LONG_TERM);
+            |    }
+            |}
+            |""".trimMargin()
+        }
+        output.get().file("evolved/EvolvedRobot.java").asFile.writeText(robot)
     }
 }
 
