@@ -58,7 +58,8 @@ in the current directory.
 
 The evolution fights against the sample robots of Robocode (SittingDuck, Tracker, Walls, SpinBot, Crazy, RamFire,
 Fire, Corners, TrackFire, VelociRobot) by default. `--opponents=` takes a comma-separated list of class names of robots
-on the class path (`sample.Walls`), paths of robot jars (`opponents/jars/mae.Mae1_1.1.jar`), names of robots of
+on the class path (`sample.Walls`), paths of robot jars (`opponents/jars/mae.Mae1_1.1.jar`), paths of evolved genomes
+or networks (`champions/nano-novelty-gen2960.genome`, named `champion.nano-novelty-gen2960`), names of robots of
 `opponents/nano.txt` with or without version (`mae.Mae1 1.1`, `mae.Mae1`), or `nano` for all of them. Some robots are
 much slower to simulate than others: e.g. `simonton.GFNano_D` searches its whole history every turn (about 0.1 million
 turns per second).
