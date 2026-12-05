@@ -71,6 +71,12 @@ arguments given together with `--resume` override the saved ones (e.g. `--genera
 `--hall-every=N` keeps a hall of fame: every N generations the best robot joins it for good, and `--hall-sample`
 (10 by default) random members of it fight the population together with the opponents, so that the evolution also has
 to beat its own champions. The log and the test count only the opponents.
+`--novelty=K` adds the novelty search (Lehman and Stanley) to the lexicase selection. Every battle records what the
+robot does (speed, driving backwards, distance to the enemy and to the walls, orbiting, fire rate, bullet power, aiming
+error and how much it leads the target), and the novelty of a robot is the mean distance of its behaviour to its
+`--novelty-neighbours` (15) nearest neighbours among the population and an archive (`--archive-add` random robots per
+generation, at most `--archive-size`). The novelty is one more lexicase case, repeated K times: when it comes first,
+unusual robots survive, and the next cases keep those of them that are good against some opponents.
 
 Pass `-Pgenome=path/to/file.genome` to `:robot:deployRobot` or `:validation:run` to use a genome other than
 `champions/best.genome`.

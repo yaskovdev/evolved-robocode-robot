@@ -4,7 +4,8 @@
 One run: best, mean and test fitness and the genome sizes, saved as runs/<run>/fitness.png, and, if the run has
 runs/<run>/opponents.csv, the mean score share of the population against each opponent, saved as
 runs/<run>/opponents.png, and, if the run has a hall of fame, how the population does against it, saved as
-runs/<run>/hall.png.
+runs/<run>/hall.png, and, if the run uses the novelty search, the behaviour of the population, saved as
+runs/<run>/novelty.png.
 Several runs: their test fitness on one chart, saved as runs/compare.png (or the file given with -o).
 
     tools/plot-fitness.py runs/20261203-024344
@@ -100,6 +101,26 @@ def plot_hall(run, out):
     fig.savefig(out, dpi=120)
 
 
+def plot_novelty(run, out):
+    data = read_csv(os.path.join(run, "novelty.csv"))
+    names = [n[len("mean_"):] for n in data if n.startswith("mean_") and n != "mean_novelty"]
+    fig, (behaviour, novelty) = plt.subplots(2, 1, figsize=(12, 9), sharex=True, gridspec_kw={"height_ratios": [3, 1]})
+    colors = plt.get_cmap("tab10").colors
+    for i, name in enumerate(names):
+        behaviour.plot(data["generation"], data["mean_" + name], color=colors[i % 10], label=name)
+        behaviour.plot(data["generation"], data["best_" + name], color=colors[i % 10], alpha=0.3, linewidth=0.7)
+    behaviour.set_ylabel("behaviour: population mean (bold), best robot (thin)")
+    behaviour.grid(alpha=0.3)
+    behaviour.legend(loc="center left", bbox_to_anchor=(1, 0.5), fontsize=8)
+    behaviour.set_title(os.path.basename(os.path.normpath(run)) + ": behaviour")
+    novelty.plot(data["generation"], data["mean_novelty"], color="black", label="mean novelty")
+    novelty.set_xlabel("generation")
+    novelty.set_ylabel("mean novelty")
+    novelty.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+
+
 def plot_compare(runs, out):
     fig, ax = plt.subplots(figsize=(11, 6))
     for run in runs:
@@ -126,6 +147,12 @@ def main():
             print(opponents)
             if not args.no_open and sys.platform == "darwin":
                 subprocess.run(["open", opponents])
+        if os.path.exists(os.path.join(args.runs[0], "novelty.csv")):
+            novelty = os.path.join(args.runs[0], "novelty.png")
+            plot_novelty(args.runs[0], novelty)
+            print(novelty)
+            if not args.no_open and sys.platform == "darwin":
+                subprocess.run(["open", novelty])
         if os.path.exists(os.path.join(args.runs[0], "hall.csv")):
             hall = os.path.join(args.runs[0], "hall.png")
             plot_hall(args.runs[0], hall)

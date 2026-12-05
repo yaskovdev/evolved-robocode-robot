@@ -42,6 +42,10 @@ class Settings(args: Array<String>) {
     val migrants = int("migrants", 5)
     val hallEvery = int("hall-every", 0)
     val hallSample = int("hall-sample", 10)
+    val novelty = int("novelty", 0)
+    val noveltyNeighbours = int("novelty-neighbours", 15)
+    val archiveAdd = int("archive-add", 5)
+    val archiveSize = int("archive-size", 2000)
     val battlesPerOpponent = int("battles", 2)
     val rounds = int("rounds", 3)
     val testBattlesPerOpponent = int("test-battles", 20)
@@ -54,6 +58,7 @@ class Settings(args: Array<String>) {
 
     init {
         require(selection == "tournament" || selection == "lexicase") { "Unknown selection $selection" }
+        require(novelty == 0 || selection == "lexicase") { "The novelty search works with the lexicase selection" }
         require(population % islands == 0) { "The population must divide into $islands islands" }
     }
 
@@ -64,21 +69,39 @@ class Settings(args: Array<String>) {
 /** Fitness: the share of the total score the evolved robot takes, averaged over battles. Higher is better. */
 class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>, val turns: LongAdder = LongAdder()) {
 
-    fun evaluate(genome: Genome, opponent: RobotEntry, seed: Long): Double {
+    fun evaluate(genome: Genome, opponent: RobotEntry, seed: Long, recorder: BehaviourRecorder? = null): Double {
         val evolved = evolvedRobot("evolved.EvolvedRobot", genome)
-        val listener = TurnListener { turns.increment() }
+        val listener = recorder ?: TurnListener { turns.increment() }
         val results = Battle(listOf(evolved, opponent), BattleRules(numRounds = rounds), seed, null, listener).run()
         val total = results.sumOf { it.score }
         return if (total > 0) results[0].score / total else 0.5
     }
 
     /** The score share of every genome against every opponent, averaged over the seeds: `[genome][opponent]`. */
-    fun evaluateAll(genomes: List<Genome>, seeds: List<Long>): Array<DoubleArray> {
+    fun evaluateAll(genomes: List<Genome>, seeds: List<Long>): Array<DoubleArray> = evaluateAll(genomes, seeds, null)
+
+    /**
+     * Same as the other [evaluateAll], and also fills `behaviours[genome]` with the behaviour of each genome, averaged
+     * over all its battles.
+     */
+    fun evaluateAll(genomes: List<Genome>, seeds: List<Long>, behaviours: Array<DoubleArray>?): Array<DoubleArray> {
         val battles = opponents.size * seeds.size
         val shares = DoubleArray(genomes.size * battles)
+        val recorded = if (behaviours != null) arrayOfNulls<DoubleArray>(shares.size) else null
         IntStream.range(0, shares.size).parallel().forEach { i ->
             val battle = i % battles
-            shares[i] = evaluate(genomes[i / battles], opponents[battle / seeds.size], seeds[battle % seeds.size])
+            val recorder = if (recorded != null) BehaviourRecorder(turns) else null
+            shares[i] = evaluate(genomes[i / battles], opponents[battle / seeds.size], seeds[battle % seeds.size], recorder)
+            if (recorder != null) {
+                recorded!![i] = recorder.behaviour()
+            }
+        }
+        if (behaviours != null) {
+            for (g in genomes.indices) {
+                behaviours[g] = DoubleArray(BehaviourRecorder.NAMES.size) { d ->
+                    (0 until battles).sumOf { recorded!![g * battles + it]!![d] } / battles
+                }
+            }
         }
         return Array(genomes.size) { g ->
             DoubleArray(opponents.size) { o ->
@@ -173,6 +196,14 @@ fun main(args: Array<String>) {
     val populationFile = File(dir, "population.txt")
     // The hall of fame: every `--hall-every` generations the best robot joins it for good, and a sample of it fights
     // the population together with the fixed opponents, so that the evolution also has to beat its own champions.
+    // The novelty search: the archive of the behaviours of past robots, and the log of the behaviours.
+    val archiveFile = File(dir, "archive.csv")
+    val noveltyLog = File(dir, "novelty.csv")
+    val archive = if (archiveFile.exists()) {
+        archiveFile.readLines().filter { it.isNotBlank() }.mapTo(ArrayList()) { l -> l.split(",").map { it.toDouble() }.toDoubleArray() }
+    } else {
+        ArrayList()
+    }
     val hallDir = File(dir, "hall")
     val hallLog = File(dir, "hall.csv")
     val hall = (hallDir.listFiles { f -> f.name.endsWith(".genome") } ?: emptyArray())
@@ -212,12 +243,39 @@ fun main(args: Array<String>) {
         // that the robots cannot specialise on a few start positions.
         val seeds = List(settings.battlesPerOpponent) { random.nextLong() }
         val sample = hall.shuffled(random).take(settings.hallSample)
-        val scores = Evaluator(settings.rounds, settings.opponents + sample, evaluator.turns).evaluateAll(population, seeds)
+        val behaviours = if (settings.novelty > 0) Array(population.size) { DoubleArray(0) } else null
+        val battleScores = Evaluator(settings.rounds, settings.opponents + sample, evaluator.turns)
+            .evaluateAll(population, seeds, behaviours)
+        // With the novelty search, the novelty is one more case for the lexicase selection, repeated `--novelty` times
+        // to weigh it against the opponents: when it comes first, unusual robots survive, and the next cases keep those
+        // of them that are good against some opponents.
+        val noveltyScores = behaviours?.let { novelty(it, archive, settings.noveltyNeighbours) }
+        val scores = if (noveltyScores == null) battleScores else Array(population.size) { g ->
+            battleScores[g] + DoubleArray(settings.novelty) { noveltyScores[g] }
+        }
         // Ties are broken in favour of smaller genomes, which keeps the bloat down.
-        val fitness = DoubleArray(population.size) { scores[it].average() - 1e-6 * population[it].size() }
+        val fitness = DoubleArray(population.size) { battleScores[it].average() - 1e-6 * population[it].size() }
         // The log only counts the fixed opponents, so that it stays comparable with the runs without the hall.
         val fixed = settings.opponents.size
-        val fixedFitness = DoubleArray(population.size) { scores[it].copyOf(fixed).average() }
+        val fixedFitness = DoubleArray(population.size) { battleScores[it].copyOf(fixed).average() }
+        if (behaviours != null && noveltyScores != null) {
+            if (!noveltyLog.exists()) {
+                noveltyLog.writeText(
+                    "generation,archive,mean_novelty," + BehaviourRecorder.NAMES.joinToString(",") { "mean_$it" } + "," +
+                        BehaviourRecorder.NAMES.joinToString(",") { "best_$it" } + "\n"
+                )
+            }
+            val means = DoubleArray(BehaviourRecorder.NAMES.size) { d -> behaviours.sumOf { it[d] } / behaviours.size }
+            val top = population.indices.maxBy { fixedFitness[it] }
+            noveltyLog.appendText(
+                "$generation,${archive.size},${noveltyScores.average()}," + means.joinToString(",") + "," +
+                    behaviours[top].joinToString(",") + "\n"
+            )
+            repeat(settings.archiveAdd) { archive += behaviours[random.nextInt(behaviours.size)] }
+            while (archive.size > settings.archiveSize) {
+                archive.removeAt(0)
+            }
+        }
         val islands = List(settings.islands) { i ->
             IntArray(islandSize) { i * islandSize + it }.sortedByDescending { fitness[it] }
         }
@@ -248,12 +306,12 @@ fun main(args: Array<String>) {
         val turnsPerSecond = (evaluator.turns.sum() - turnsBefore) / seconds
         val mean = fixedFitness.average()
         val meanSize = population.map { it.size() }.average()
-        val meanScores = DoubleArray(fixed) { o -> scores.sumOf { it[o] } / scores.size }
+        val meanScores = DoubleArray(fixed) { o -> battleScores.sumOf { it[o] } / battleScores.size }
         if (sample.isNotEmpty()) {
             if (!hallLog.exists()) {
                 hallLog.writeText("generation,hall_size,mean_vs_hall,best_vs_hall\n")
             }
-            val vsHall = { g: Int -> scores[g].copyOfRange(fixed, scores[g].size).average() }
+            val vsHall = { g: Int -> battleScores[g].copyOfRange(fixed, battleScores[g].size).average() }
             hallLog.appendText("$generation,${hall.size},${population.indices.sumOf(vsHall) / population.size},${vsHall(ranking[0])}\n")
         }
         if (settings.hallEvery > 0 && generation % settings.hallEvery == 0) {
@@ -309,6 +367,9 @@ fun main(args: Array<String>) {
         }
         population = next
         populationFile.writeAtomically(formatPopulation(population))
+        if (settings.novelty > 0) {
+            archiveFile.writeAtomically(archive.joinToString("") { it.joinToString(",") + "\n" })
+        }
         state.writeAtomically("generation=${generation + 1}\nbestTest=$bestTest\n")
     }
     println("Best test fitness $bestTest, champion in ${dir.path}/champion.genome")
