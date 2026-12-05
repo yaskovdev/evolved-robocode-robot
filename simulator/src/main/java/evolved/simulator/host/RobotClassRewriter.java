@@ -20,6 +20,8 @@ import java.util.List;
  * the methods of {@link RobotRandom}.</li>
  * <li>{@code new java.util.Random()} is replaced with {@code new java.util.Random(RobotRandom.nextSeed())}.</li>
  * <li>{@code System.out} and {@code System.err} are replaced with the streams of {@link RobotConsole}.</li>
+ * <li>{@code StringBuffer.lastIndexOf(String, int)} is replaced with the faster, but equivalent,
+ * {@link RobotStrings#lastIndexOf}.</li>
  * </ul>
  * And so that the classes can be used for one battle after another, as if they were loaded anew for each battle: a
  * class with static state (static fields or a static initializer) gets its static initializer moved into a method,
@@ -33,6 +35,7 @@ final class RobotClassRewriter {
 
 	private static final String RANDOM = "evolved/simulator/host/RobotRandom";
 	private static final String CONSOLE = "evolved/simulator/host/RobotConsole";
+	private static final String STRINGS = "evolved/simulator/host/RobotStrings";
 
 	static final String CHECK = "$evolved$check";
 	private static final String REINITIALIZE = "$evolved$reinitialize";
@@ -41,7 +44,7 @@ final class RobotClassRewriter {
 
 	// Classes without any of these strings in their constant pool need no rewriting for randomness or output.
 	private static final String[] MARKERS = { "java/lang/Math", "java/lang/StrictMath", "robocode/util/Utils",
-			"java/util/Random", "java/lang/System" };
+			"java/util/Random", "java/lang/System", "java/lang/StringBuffer" };
 
 	private RobotClassRewriter() {
 	}
@@ -230,6 +233,10 @@ final class RobotClassRewriter {
 					&& descriptor.equals("()V")) {
 				super.visitMethodInsn(Opcodes.INVOKESTATIC, RANDOM, "nextSeed", "()J", false);
 				super.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name, "(J)V", false);
+			} else if (opcode == Opcodes.INVOKEVIRTUAL && owner.equals("java/lang/StringBuffer")
+					&& name.equals("lastIndexOf") && descriptor.equals("(Ljava/lang/String;I)I")) {
+				super.visitMethodInsn(Opcodes.INVOKESTATIC, STRINGS, "lastIndexOf",
+						"(Ljava/lang/StringBuffer;Ljava/lang/String;I)I", false);
 			} else {
 				super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
 			}
