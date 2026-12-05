@@ -162,6 +162,23 @@ fun formatPopulation(population: List<Genome>) = population.joinToString("") { i
 fun parsePopulation(text: String): List<Genome> =
     text.split(Regex("(?m)^(?=$GENOME_HEADER)")).filter { it.isNotBlank() }.map { Genome.parse(it) }
 
+/**
+ * Starts the log of the score share against each opponent, unless it is there for the same opponents. A run resumed
+ * with other opponents keeps the old log as `opponents-until-<generation>.csv` and returns true: its test fitness is
+ * not comparable any more.
+ */
+fun startOpponentLog(file: File, opponents: List<RobotEntry>, generation: Int): Boolean {
+    val header = "generation,kind," + opponents.joinToString(",") { "\"$it\"" }
+    val changed = file.exists() && file.useLines { it.first() } != header
+    if (changed) {
+        file.renameTo(File(file.parentFile, "opponents-until-$generation.csv"))
+    }
+    if (!file.exists()) {
+        file.writeText(header + "\n")
+    }
+    return changed
+}
+
 /** Writes atomically, so that a run killed in the middle of writing can still be resumed. */
 fun File.writeAtomically(text: String) {
     val tmp = File(parentFile, "$name.tmp")
@@ -257,8 +274,8 @@ fun main(args: Array<String>) {
         val variation = Variation(Random(settings.seed))
         population = List(settings.population) { variation.randomGenome(settings.maxInitialSize) }
     }
-    if (!opponentLog.exists()) {
-        opponentLog.writeText("generation,kind," + settings.opponents.joinToString(",") { "\"$it\"" } + "\n")
+    if (startOpponentLog(opponentLog, settings.opponents, firstGeneration)) {
+        bestTest = -1.0
     }
     println("Run ${dir.path}, seed ${settings.seed}, ${Runtime.getRuntime().availableProcessors()} cores")
     println("Opponents: ${settings.opponents.joinToString(", ")}")

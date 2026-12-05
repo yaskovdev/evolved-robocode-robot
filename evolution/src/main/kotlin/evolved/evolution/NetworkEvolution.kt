@@ -123,8 +123,10 @@ fun evolveNetworks(settings: Settings, resume: File?) {
         File(dir, "args.txt").writeText(settings.format() + "\n")
         log.writeText("generation,best,mean,best_size,mean_size,test,seconds,turns_per_second\n")
         cmaLog.writeText("generation,sigma,min_deviation,median_deviation,max_deviation\n")
-        opponentLog.writeText("generation,kind," + settings.opponents.joinToString(",") { "\"$it\"" } + "\n")
         cma = SepCma(Network.weightCount(hidden), settings.population, settings.sigma)
+    }
+    if (startOpponentLog(opponentLog, settings.opponents, cma.generation)) {
+        bestTest = -1.0
     }
     println("Run ${dir.path}, seed ${settings.seed}, ${cma.n} weights, ${Runtime.getRuntime().availableProcessors()} cores")
     println("Opponents: ${settings.opponents.joinToString(", ")}")
