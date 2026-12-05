@@ -58,6 +58,7 @@ class Settings(args: Array<String>) {
     val seed = values["seed"]?.toLong() ?: System.nanoTime()
     val evaluate = values["evaluate"]
     val simplify = values["simplify"]
+    val analyze = values["analyze"]
     val hidden = int("hidden", 16)
     val sigma = values["sigma"]?.toDouble() ?: 0.5
     val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
@@ -208,6 +209,7 @@ fun main(args: Array<String>) {
     )
     settings.evaluate?.let { return evaluate(File(it), settings) }
     settings.simplify?.let { return simplify(File(it), settings) }
+    settings.analyze?.let { return analyze(File(it), settings) }
     if (settings.brain == "network") {
         return evolveNetworks(settings, resume)
     }

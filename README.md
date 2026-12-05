@@ -88,6 +88,9 @@ velocity, fire and its power, the adjust flags). The weights (781 with 16 hidden
 every generation `--population` (100 by default) networks sampled around the mean fight the same battles, and the
 distribution moves towards the better ones, starting from zero weights with the step size `--sigma` (0.5). The mean is
 tested and becomes `champion.network`; `cma.txt` keeps the state for `--resume`, `cma.csv` the step sizes.
+`--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
+the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
+targeting), and how much its score drops without each sensor.
 
 Pass `-Pgenome=path/to/file.genome` (or a `.network`) to `:robot:deployRobot` or `:validation:run` to use a genome
 other than `champions/best.genome`. `--evaluate` takes networks too.
