@@ -63,6 +63,11 @@ class Settings(args: Array<String>) {
     /** Whether the network learns while it fights (see [Network]); resuming a fixed run with it makes it plastic. */
     val plastic = values.containsKey("plastic")
     val sigma = values["sigma"]?.toDouble() ?: 0.5
+    /**
+     * Restarts a resumed network run from its mean with `--sigma` and `--population`, as IPOP-CMA-ES does to leave a
+     * plateau. Applies once: it is not saved with the other settings.
+     */
+    val restart = values.containsKey("restart")
     val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
 
     init {
@@ -76,7 +81,7 @@ class Settings(args: Array<String>) {
     }
 
     /** The arguments, so that a resumed run continues with the same settings. */
-    fun format() = (values + ("seed" to seed.toString())).entries.joinToString("\n") { "--${it.key}=${it.value}" }
+    fun format() = (values - "restart" + ("seed" to seed.toString())).entries.joinToString("\n") { "--${it.key}=${it.value}" }
 }
 
 /** Fitness: the share of the total score the evolved robot takes, averaged over battles. Higher is better. */

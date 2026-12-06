@@ -83,6 +83,15 @@ class SepCma(
         )
     }
 
+    /**
+     * A fresh search around the same mean with [lambda] candidates and step [sigma]. The learnt scales of the weights
+     * stay, rescaled to the median of one, and the evolution paths start again.
+     */
+    fun restarted(lambda: Int, sigma: Double): SepCma {
+        val median = c.sorted()[n / 2]
+        return SepCma(n, lambda, sigma, mean.copyOf(), DoubleArray(n) { c[it] / median }, generation = generation)
+    }
+
     /** The standard deviations of the weights. */
     fun deviations() = DoubleArray(n) { sigma * sqrt(c[it]) }
 
@@ -130,6 +139,10 @@ fun evolveNetworks(settings: Settings, resume: File?) {
         if (plastic && cma.n == Network.weightCount(hidden)) {
             cma = cma.extended(weightCount - cma.n)
             println("Made the network plastic: ${cma.n} weights")
+        }
+        if (settings.restart) {
+            cma = cma.restarted(settings.population, settings.sigma)
+            println("Restarted with population ${cma.lambda} and sigma ${cma.sigma}")
         }
         require(cma.n == weightCount && cma.lambda == settings.population) {
             "$cmaFile does not match --hidden and --population"
