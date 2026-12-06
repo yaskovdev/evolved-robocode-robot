@@ -94,6 +94,9 @@ after every turn `trace += eta * m * post * pre` (within [-1, 1]), where `m` is 
 network decides itself when to learn. The traces last for the whole battle, so the robot can adapt to its enemy round
 by round. `--resume` of a fixed run with `--plastic` adds the 239 new weights at zero: the search goes on from the
 network it had, which at first behaves exactly the same.
+`--resume` with `--restart` leaves a plateau the way IPOP-CMA-ES does: the search starts again around the same mean
+with the given `--sigma` and `--population` (e.g. doubled), keeping the learnt scales of the weights relative to each
+other. It applies once and is not saved in `args.txt`.
 `--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
 the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
 targeting), and how much its score drops without each sensor.
