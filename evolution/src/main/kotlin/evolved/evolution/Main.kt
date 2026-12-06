@@ -60,6 +60,8 @@ class Settings(args: Array<String>) {
     val simplify = values["simplify"]
     val analyze = values["analyze"]
     val hidden = int("hidden", 16)
+    /** Whether the network learns while it fights (see [Network]); resuming a fixed run with it makes it plastic. */
+    val plastic = values.containsKey("plastic")
     val sigma = values["sigma"]?.toDouble() ?: 0.5
     val opponents = Opponents.parse(values["opponents"] ?: DEFAULT_OPPONENTS.joinToString(","))
 
@@ -131,9 +133,16 @@ fun evolvedRobot(name: String, genome: Genome): RobotEntry = RobotEntry.perBattl
     ({ BrainRobot(genome, longTerm) })
 }
 
-/** A robot driven by an evolved network. */
+/** A robot driven by an evolved network, with its own Hebbian traces in every battle if the network is plastic. */
 fun networkRobot(name: String, network: Network): RobotEntry =
-    RobotEntry.of(name, NetworkRobot::class.java) { NetworkRobot(network) }
+    if (network.plastic) {
+        RobotEntry.perBattle(name, NetworkRobot::class.java) {
+            val trace = DoubleArray(Network.traceCount(network.hidden))
+            ({ NetworkRobot(network, trace) })
+        }
+    } else {
+        RobotEntry.of(name, NetworkRobot::class.java) { NetworkRobot(network) }
+    }
 
 /**
  * Prints the score share of a genome or a network against each opponent, like the APS of the RoboRumble with

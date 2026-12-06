@@ -91,7 +91,7 @@ fun analyze(file: File, settings: Settings) {
         for (j in 0 until network.hidden) {
             weights[j * inputs + 1 + s] = 0.0
         }
-        networkRobot("evolved.EvolvedRobot", Network(network.hidden, weights))
+        networkRobot("evolved.EvolvedRobot", Network(network.hidden, network.plastic, weights))
     }
     val scores = evaluator.evaluateRobots(listOf(networkRobot("evolved.EvolvedRobot", network)) + ablated, seeds)
     val full = scores[0].average()

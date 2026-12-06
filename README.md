@@ -89,6 +89,11 @@ velocity, fire and its power, the adjust flags). The weights (781 with 16 hidden
 every generation `--population` (100 by default) networks sampled around the mean fight the same battles, and the
 distribution moves towards the better ones, starting from zero weights with the step size `--sigma` (0.5). The mean is
 tested and becomes `champion.network`; `cma.txt` keeps the state for `--resume`, `cma.csv` the step sizes.
+`--plastic` makes the network learn while it fights: each hidden-to-output weight becomes `w + alpha * trace`, and
+after every turn `trace += eta * m * post * pre` (within [-1, 1]), where `m` is an evolved modulating unit, so the
+network decides itself when to learn. The traces last for the whole battle, so the robot can adapt to its enemy round
+by round. `--resume` of a fixed run with `--plastic` adds the 239 new weights at zero: the search goes on from the
+network it had, which at first behaves exactly the same.
 `--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
 the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
 targeting), and how much its score drops without each sensor.

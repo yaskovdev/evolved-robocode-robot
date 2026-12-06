@@ -16,6 +16,9 @@ import robocode.ScannedRobotEvent;
  * radar; the velocity of the enemy across and along the line to it), which is perception, not behaviour: when to move,
  * where to aim, how far to lead, when and how hard to fire is up to the network. The last scan is remembered, and the
  * position of the enemy it gives is seen from where the robot is now.
+ * <p>
+ * A plastic network learns into its Hebbian traces, which belong to the battle, not to the robot: Robocode makes a new
+ * robot every round.
  */
 public class NetworkRobot extends AdvancedRobot {
 
@@ -23,6 +26,8 @@ public class NetworkRobot extends AdvancedRobot {
     private final double[] in = new double[Network.INPUTS];
     private final double[] hidden;
     private final double[] out = new double[Network.OUTPUTS];
+    private final double[] trace;
+    private final double[] effective;
 
     private boolean scanned;
     private boolean everScanned;
@@ -41,8 +46,15 @@ public class NetworkRobot extends AdvancedRobot {
     private boolean bulletMissed;
 
     public NetworkRobot(Network network) {
+        this(network, new double[Network.traceCount(network.hidden)]);
+    }
+
+    /** {@code trace}: the Hebbian traces of a plastic network, of {@link Network#traceCount} values, for the battle. */
+    public NetworkRobot(Network network, double[] trace) {
         this.network = network;
         this.hidden = new double[network.hidden];
+        this.trace = trace;
+        this.effective = new double[Network.traceCount(network.hidden)];
     }
 
     @Override
@@ -102,7 +114,7 @@ public class NetworkRobot extends AdvancedRobot {
         in[29] = bulletMissed ? 1 : 0;
         System.arraycopy(out, Network.ACTIONS, in, Network.SENSORS, Network.MEMORY);
 
-        network.forward(in, hidden, out);
+        network.forward(in, hidden, out, trace, effective);
 
         setAhead(out[0] * 100);
         setTurnRightRadians(out[1] * pi);

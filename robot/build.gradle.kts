@@ -56,8 +56,11 @@ val generateGenome by tasks.registering {
             |
             |    private static final Network NETWORK = Network.parse(EvolvedGenome.TEXT);
             |
+            |    /** Static, so kept between the rounds of a battle; Robocode loads the class anew for every battle. */
+            |    private static final double[] TRACE = new double[Network.traceCount(NETWORK.hidden)];
+            |
             |    public EvolvedRobot() {
-            |        super(NETWORK);
+            |        super(NETWORK, TRACE);
             |    }
             |}
             |""".trimMargin()
