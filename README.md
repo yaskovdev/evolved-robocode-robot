@@ -104,7 +104,9 @@ begins a new run from a saved network grown to `--hidden`, `--memory`, `--noise`
 inputs start with zero weights, so it computes exactly what the saved network did. Grown from the plastic champion
 (61.01% against the nano bots), neither the noise input nor a bigger network (noise, 8 memory units, 24 hidden) helped
 in 300-350 generations: the mean fitness stayed at the plateau of the run they came from (about 0.698), the best
-champion scored 61.14%, and it ignored the noise (the score does not change without it).
+champion scored 61.14%, and it ignored the noise (the score does not change without it). Less noisy fitness did not
+help either: with 8 battles a generation instead of 5, the mean stayed at about 0.702 for 270 generations and no test
+beat the network it started from.
 `--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
 the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
 targeting), and how much its score drops without each sensor.
