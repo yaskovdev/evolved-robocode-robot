@@ -23,9 +23,9 @@ import robocode.ScannedRobotEvent;
 public class NetworkRobot extends AdvancedRobot {
 
     private final Network network;
-    private final double[] in = new double[Network.INPUTS];
+    private final double[] in;
     private final double[] hidden;
-    private final double[] out = new double[Network.OUTPUTS];
+    private final double[] out;
     private final double[] trace;
     private final double[] effective;
 
@@ -44,17 +44,21 @@ public class NetworkRobot extends AdvancedRobot {
     private boolean hitRobot;
     private boolean bulletHit;
     private boolean bulletMissed;
+    private boolean noiseSeeded;
+    private long noiseState;
 
     public NetworkRobot(Network network) {
-        this(network, new double[Network.traceCount(network.hidden)]);
+        this(network, new double[network.traceCount()]);
     }
 
     /** {@code trace}: the Hebbian traces of a plastic network, of {@link Network#traceCount} values, for the battle. */
     public NetworkRobot(Network network, double[] trace) {
         this.network = network;
+        this.in = new double[network.inputs];
         this.hidden = new double[network.hidden];
+        this.out = new double[network.outputs];
         this.trace = trace;
-        this.effective = new double[Network.traceCount(network.hidden)];
+        this.effective = new double[network.traceCount()];
     }
 
     @Override
@@ -112,7 +116,16 @@ public class NetworkRobot extends AdvancedRobot {
         in[27] = hitRobot ? 1 : 0;
         in[28] = bulletHit ? 1 : 0;
         in[29] = bulletMissed ? 1 : 0;
-        System.arraycopy(out, Network.ACTIONS, in, Network.SENSORS, Network.MEMORY);
+        int memoryStart = Network.SENSORS;
+        if (network.noise) {
+            if (!noiseSeeded) {
+                noiseSeeded = true;
+                noiseState = Double.doubleToLongBits(x) * 31 + Double.doubleToLongBits(y) * 17 + Double.doubleToLongBits(heading)
+                        + getRoundNum();
+            }
+            in[memoryStart++] = 2 * nextNoise() - 1;
+        }
+        System.arraycopy(out, Network.ACTIONS, in, memoryStart, network.memory);
 
         network.forward(in, hidden, out, trace, effective);
 
@@ -135,6 +148,19 @@ public class NetworkRobot extends AdvancedRobot {
         hitRobot = false;
         bulletHit = false;
         bulletMissed = false;
+    }
+
+    /**
+     * A uniform random number in [0, 1) from SplitMix64, seeded on the first turn of each round from where the robot
+     * starts, which is random in Robocode and in the simulator follows from the seed of the battle: the battles stay
+     * reproducible, yet the enemy cannot predict the noise.
+     */
+    private double nextNoise() {
+        long z = noiseState += 0x9E3779B97F4A7C15L;
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        z ^= z >>> 31;
+        return (z >>> 11) * 0x1.0p-53;
     }
 
     private static double clamp(double value) {

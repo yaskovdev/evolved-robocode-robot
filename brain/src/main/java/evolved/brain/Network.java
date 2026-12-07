@@ -3,7 +3,7 @@ package evolved.brain;
 import java.util.Arrays;
 
 /**
- * An evolved neural network: one hidden layer of {@code tanh} units, with {@link #MEMORY} outputs fed back as inputs on
+ * An evolved neural network: one hidden layer of {@code tanh} units, with {@link #memory} outputs fed back as inputs on
  * the next turn (an Elman-style memory). The weights are all the network has: the evolution finds them. Has a lossless
  * text form.
  * <p>
@@ -22,13 +22,20 @@ public final class Network {
     public static final int SENSORS = 30;
     /** The actuators of {@link NetworkRobot}. */
     public static final int ACTIONS = 9;
-    /** Outputs that come back as inputs on the next turn. */
-    public static final int MEMORY = 4;
-    public static final int INPUTS = SENSORS + MEMORY;
-    public static final int OUTPUTS = ACTIONS + MEMORY;
+    /** The number of {@link #memory} units of a network whose text does not give it. */
+    public static final int DEFAULT_MEMORY = 4;
 
     public final int hidden;
     public final boolean plastic;
+    /** Outputs that come back as inputs on the next turn. */
+    public final int memory;
+    /**
+     * Whether the network has a noise input: a fresh random number every turn, so that it can move unpredictably. It
+     * comes right after the {@link #SENSORS}, before the memory.
+     */
+    public final boolean noise;
+    public final int inputs;
+    public final int outputs;
     /**
      * Input to hidden (with bias), then hidden to output (with bias), row by row; if {@link #plastic}, then the
      * {@code alpha} of each hidden to output weight, the modulating unit (with bias) and {@code eta}.
@@ -40,12 +47,25 @@ public final class Network {
     }
 
     public Network(int hidden, boolean plastic, double[] weights) {
-        if (weights.length != weightCount(hidden, plastic)) {
-            throw new IllegalArgumentException("Expected " + weightCount(hidden, plastic) + " weights");
+        this(hidden, plastic, DEFAULT_MEMORY, false, weights);
+    }
+
+    public Network(int hidden, boolean plastic, int memory, boolean noise, double[] weights) {
+        if (weights.length != weightCount(hidden, plastic, memory, noise)) {
+            throw new IllegalArgumentException("Expected " + weightCount(hidden, plastic, memory, noise) + " weights");
         }
         this.hidden = hidden;
         this.plastic = plastic;
+        this.memory = memory;
+        this.noise = noise;
+        this.inputs = inputCount(memory, noise);
+        this.outputs = ACTIONS + memory;
         this.weights = weights;
+    }
+
+    /** The same kind of network with other weights. */
+    public Network withWeights(double[] weights) {
+        return new Network(hidden, plastic, memory, noise, weights);
     }
 
     public static int weightCount(int hidden) {
@@ -53,24 +73,77 @@ public final class Network {
     }
 
     public static int weightCount(int hidden, boolean plastic) {
-        final int fixed = (INPUTS + 1) * hidden + (hidden + 1) * OUTPUTS;
-        return plastic ? fixed + traceCount(hidden) + hidden + 2 : fixed;
+        return weightCount(hidden, plastic, DEFAULT_MEMORY, false);
+    }
+
+    public static int weightCount(int hidden, boolean plastic, int memory, boolean noise) {
+        final int outputs = ACTIONS + memory;
+        final int fixed = (inputCount(memory, noise) + 1) * hidden + (hidden + 1) * outputs;
+        return plastic ? fixed + (hidden + 1) * outputs + hidden + 2 : fixed;
+    }
+
+    private static int inputCount(int memory, boolean noise) {
+        return SENSORS + (noise ? 1 : 0) + memory;
     }
 
     /** The number of Hebbian traces of a plastic network: one for each hidden to output weight. */
-    public static int traceCount(int hidden) {
-        return (hidden + 1) * OUTPUTS;
+    public int traceCount() {
+        return (hidden + 1) * outputs;
     }
 
     /** The weights of a plastic network that computes exactly what this one does, before it learns anything. */
     public Network toPlastic() {
-        return plastic ? this : new Network(hidden, true, Arrays.copyOf(weights, weightCount(hidden, true)));
+        return resized(hidden, true, memory, noise);
+    }
+
+    /**
+     * A network of the given shape that computes exactly what this one does: the units and inputs it adds start with
+     * zero weights (a new hidden unit then outputs 0, a new memory unit always remembers 0, and nothing listens to
+     * either), so an evolution can go on from this network and try the new parts. Hidden and memory units can only be
+     * added, not removed.
+     */
+    public Network resized(int hidden, boolean plastic, int memory, boolean noise) {
+        if (hidden < this.hidden || memory < this.memory || (this.plastic && !plastic) || (this.noise && !noise)) {
+            throw new IllegalArgumentException("A network can only grow");
+        }
+        final Network to = new Network(hidden, plastic, memory, noise, new double[weightCount(hidden, plastic, memory, noise)]);
+        final int[] input = new int[inputs];
+        for (int i = 0; i < inputs; i++) {
+            input[i] = i < SENSORS || (this.noise && i == SENSORS) ? i : i + (noise && !this.noise ? 1 : 0);
+        }
+        final double[] w = weights;
+        final double[] v = to.weights;
+        for (int j = 0; j < this.hidden; j++) {
+            v[j * (to.inputs + 1)] = w[j * (inputs + 1)];
+            for (int i = 0; i < inputs; i++) {
+                v[j * (to.inputs + 1) + 1 + input[i]] = w[j * (inputs + 1) + 1 + i];
+            }
+        }
+        // The hidden to output weights, then their alphas; the new memory outputs come after the old ones.
+        for (int b = 0; b < (this.plastic ? 2 : 1); b++) {
+            final int from = (inputs + 1) * this.hidden + b * traceCount();
+            final int into = (to.inputs + 1) * hidden + b * to.traceCount();
+            for (int o = 0; o < outputs; o++) {
+                for (int i = 0; i <= this.hidden; i++) {
+                    v[into + o * (hidden + 1) + i] = w[from + o * (this.hidden + 1) + i];
+                }
+            }
+        }
+        if (this.plastic) {
+            final int from = (inputs + 1) * this.hidden + 2 * traceCount();
+            final int into = (to.inputs + 1) * hidden + 2 * to.traceCount();
+            for (int i = 0; i <= this.hidden; i++) {
+                v[into + i] = w[from + i];
+            }
+            v[into + hidden + 1] = w[from + this.hidden + 1];
+        }
+        return to;
     }
 
     /** Computes {@code out} from {@code in}, both in [-1, 1]; {@code h} is scratch space of {@link #hidden} values. */
     public void forward(double[] in, double[] h, double[] out) {
-        layer(weights, 0, in, INPUTS, h, hidden);
-        layer(weights, (INPUTS + 1) * hidden, h, hidden, out, OUTPUTS);
+        layer(weights, 0, in, inputs, h, hidden);
+        layer(weights, (inputs + 1) * hidden, h, hidden, out, outputs);
     }
 
     /**
@@ -84,14 +157,14 @@ public final class Network {
             return;
         }
         final double[] w = weights;
-        final int n = traceCount(hidden);
-        final int fixed = (INPUTS + 1) * hidden;
+        final int n = traceCount();
+        final int fixed = (inputs + 1) * hidden;
         final int alpha = fixed + n;
-        layer(w, 0, in, INPUTS, h, hidden);
+        layer(w, 0, in, inputs, h, hidden);
         for (int k = 0; k < n; k++) {
             effective[k] = w[fixed + k] + w[alpha + k] * trace[k];
         }
-        layer(effective, 0, h, hidden, out, OUTPUTS);
+        layer(effective, 0, h, hidden, out, outputs);
         final int modulator = alpha + n;
         double sum = w[modulator];
         for (int i = 0; i < hidden; i++) {
@@ -102,7 +175,7 @@ public final class Network {
             return;
         }
         final int row = hidden + 1;
-        for (int o = 0; o < OUTPUTS; o++) {
+        for (int o = 0; o < outputs; o++) {
             final double post = rate * out[o];
             final int k0 = o * row;
             trace[k0] = clamp(trace[k0] + post);
@@ -181,7 +254,8 @@ public final class Network {
 
     public String format() {
         final StringBuilder sb = new StringBuilder(HEADER).append('\n');
-        sb.append("hidden ").append(hidden).append(plastic ? " plastic\n" : "\n");
+        sb.append("hidden ").append(hidden).append(plastic ? " plastic" : "");
+        sb.append(memory != DEFAULT_MEMORY ? " memory " + memory : "").append(noise ? " noise\n" : "\n");
         for (int i = 0; i < weights.length; i++) {
             sb.append(weights[i]).append(i % 10 == 9 || i == weights.length - 1 ? '\n' : ' ');
         }
@@ -202,8 +276,21 @@ public final class Network {
             throw new IllegalArgumentException("Expected the number of hidden units");
         }
         final int hidden = Integer.parseInt(header[1]);
-        final boolean plastic = header.length > 2 && header[2].equals("plastic");
-        final double[] weights = new double[weightCount(hidden, plastic)];
+        boolean plastic = false;
+        int memory = DEFAULT_MEMORY;
+        boolean noise = false;
+        for (int i = 2; i < header.length; i++) {
+            if (header[i].equals("plastic")) {
+                plastic = true;
+            } else if (header[i].equals("noise")) {
+                noise = true;
+            } else if (header[i].equals("memory")) {
+                memory = Integer.parseInt(header[++i]);
+            } else {
+                throw new IllegalArgumentException("Unknown " + header[i]);
+            }
+        }
+        final double[] weights = new double[weightCount(hidden, plastic, memory, noise)];
         int k = 0;
         for (int l = 2; l < lines.length; l++) {
             for (String value : lines[l].trim().split(" +")) {
@@ -215,6 +302,6 @@ public final class Network {
         if (k != weights.length) {
             throw new IllegalArgumentException("Expected " + weights.length + " weights, got " + k);
         }
-        return new Network(hidden, plastic, weights);
+        return new Network(hidden, plastic, memory, noise, weights);
     }
 }

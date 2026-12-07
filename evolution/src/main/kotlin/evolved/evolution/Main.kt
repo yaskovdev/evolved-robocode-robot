@@ -62,6 +62,15 @@ class Settings(args: Array<String>) {
     val hidden = int("hidden", 16)
     /** Whether the network learns while it fights (see [Network]); resuming a fixed run with it makes it plastic. */
     val plastic = values.containsKey("plastic")
+    /** The memory units of a network: outputs that come back as inputs on the next turn. */
+    val memory = int("memory", Network.DEFAULT_MEMORY)
+    /** Whether a network gets a fresh random number every turn, so that it can move unpredictably. */
+    val noise = values.containsKey("noise")
+    /**
+     * A network a new run starts from: the mean of its first distribution, grown to `--hidden`, `--memory`, `--noise`
+     * and `--plastic` with zero weights (see [Network.resized]).
+     */
+    val start = values["start"]
     val sigma = values["sigma"]?.toDouble() ?: 0.5
     /**
      * Restarts a resumed network run from its mean with `--sigma` and `--population`, as IPOP-CMA-ES does to leave a
@@ -142,7 +151,7 @@ fun evolvedRobot(name: String, genome: Genome): RobotEntry = RobotEntry.perBattl
 fun networkRobot(name: String, network: Network): RobotEntry =
     if (network.plastic) {
         RobotEntry.perBattle(name, NetworkRobot::class.java) {
-            val trace = DoubleArray(Network.traceCount(network.hidden))
+            val trace = DoubleArray(network.traceCount())
             ({ NetworkRobot(network, trace) })
         }
     } else {

@@ -97,6 +97,11 @@ network it had, which at first behaves exactly the same.
 `--resume` with `--restart` leaves a plateau the way IPOP-CMA-ES does: the search starts again around the same mean
 with the given `--sigma` and `--population` (e.g. doubled), keeping the learnt scales of the weights relative to each
 other. It applies once and is not saved in `args.txt`.
+`--memory=M` sets the number of memory units (4 by default). `--noise` adds an input with a fresh uniform random
+number every turn, so the network can learn to move unpredictably against pattern-matching guns; it is seeded at the
+start of each round from where the robot starts, which keeps the simulator's battles reproducible. `--start=<network>`
+begins a new run from a saved network grown to `--hidden`, `--memory`, `--noise` and `--plastic`: the new units and
+inputs start with zero weights, so it computes exactly what the saved network did.
 `--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
 the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
 targeting), and how much its score drops without each sensor.

@@ -28,16 +28,16 @@ class NetworkTest {
             val weights = DoubleArray(Network.weightCount(hidden)) { random.nextGaussian() }
             val network = Network(hidden, weights)
             repeat(1000) {
-                val input = DoubleArray(Network.INPUTS) { random.nextDouble() * 2 - 1 }
-                val out = DoubleArray(Network.OUTPUTS)
+                val input = DoubleArray(network.inputs) { random.nextDouble() * 2 - 1 }
+                val out = DoubleArray(network.outputs)
                 network.forward(input, DoubleArray(hidden), out)
                 var k = 0
                 val h = DoubleArray(hidden) {
                     var sum = weights[k++]
-                    for (i in 0 until Network.INPUTS) sum += weights[k++] * input[i]
+                    for (i in 0 until network.inputs) sum += weights[k++] * input[i]
                     Network.tanh(sum)
                 }
-                for (o in 0 until Network.OUTPUTS) {
+                for (o in 0 until network.outputs) {
                     var sum = weights[k++]
                     for (j in 0 until hidden) sum += weights[k++] * h[j]
                     assertEquals(Network.tanh(sum).toRawBits(), out[o].toRawBits())
@@ -52,25 +52,48 @@ class NetworkTest {
         val hidden = 16
         val fixed = Network(hidden, DoubleArray(Network.weightCount(hidden)) { random.nextGaussian() })
         val plastic = fixed.toPlastic()
-        val modulator = Network.weightCount(hidden) + Network.traceCount(hidden)
+        val modulator = Network.weightCount(hidden) + fixed.traceCount()
         for (i in modulator until plastic.weights.size) plastic.weights[i] = random.nextGaussian()
         val learning = Network(hidden, true, plastic.weights.copyOf())
         for (i in Network.weightCount(hidden) until modulator) learning.weights[i] = random.nextGaussian()
         assertEquals(learning.format(), Network.parse(learning.format()).format())
 
-        val trace = DoubleArray(Network.traceCount(hidden))
-        val learningTrace = DoubleArray(Network.traceCount(hidden))
-        val scratch = DoubleArray(Network.traceCount(hidden))
+        val trace = DoubleArray(fixed.traceCount())
+        val learningTrace = DoubleArray(fixed.traceCount())
+        val scratch = DoubleArray(fixed.traceCount())
         var differs = false
         repeat(50) {
-            val input = DoubleArray(Network.INPUTS) { random.nextDouble() * 2 - 1 }
-            val expected = DoubleArray(Network.OUTPUTS).also { fixed.forward(input, DoubleArray(hidden), it) }
-            val actual = DoubleArray(Network.OUTPUTS).also { plastic.forward(input, DoubleArray(hidden), it, trace, scratch) }
-            val learnt = DoubleArray(Network.OUTPUTS).also { learning.forward(input, DoubleArray(hidden), it, learningTrace, scratch) }
+            val input = DoubleArray(fixed.inputs) { random.nextDouble() * 2 - 1 }
+            val expected = DoubleArray(fixed.outputs).also { fixed.forward(input, DoubleArray(hidden), it) }
+            val actual = DoubleArray(fixed.outputs).also { plastic.forward(input, DoubleArray(hidden), it, trace, scratch) }
+            val learnt = DoubleArray(fixed.outputs).also { learning.forward(input, DoubleArray(hidden), it, learningTrace, scratch) }
             assertEquals(expected.map { it.toRawBits() }, actual.map { it.toRawBits() })
             if (!expected.contentEquals(learnt)) differs = true
         }
         assertTrue(trace.any { it != 0.0 }, "The traces learn even when they do not matter")
         assertTrue(differs, "With alpha the traces change what the network does")
+    }
+
+    @Test
+    fun `a grown network computes what the original one does`() {
+        val random = Random(3)
+        val small = Network(16, true, DoubleArray(Network.weightCount(16, true)) { random.nextGaussian() })
+        val big = small.resized(24, true, 8, true)
+        assertEquals(big.format(), Network.parse(big.format()).format())
+        val runs = listOf(small, big).map { network ->
+            val trace = DoubleArray(network.traceCount())
+            val scratch = DoubleArray(network.traceCount())
+            val input = DoubleArray(network.inputs)
+            val out = DoubleArray(network.outputs)
+            val inputs = Random(5)
+            List(50) {
+                for (i in 0 until Network.SENSORS) input[i] = inputs.nextDouble() * 2 - 1
+                if (network.noise) input[Network.SENSORS] = random.nextDouble() * 2 - 1
+                System.arraycopy(out, Network.ACTIONS, input, network.inputs - network.memory, network.memory)
+                network.forward(input, DoubleArray(network.hidden), out, trace, scratch)
+                out.take(small.outputs).map { it.toRawBits() }
+            }
+        }
+        assertEquals(runs[0], runs[1])
     }
 }

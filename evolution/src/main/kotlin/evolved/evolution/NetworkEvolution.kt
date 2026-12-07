@@ -130,7 +130,9 @@ fun evolveNetworks(settings: Settings, resume: File?) {
     val cmaFile = File(dir, "cma.txt")
     val hidden = settings.hidden
     val plastic = settings.plastic
-    val weightCount = Network.weightCount(hidden, plastic)
+    val memory = settings.memory
+    val noise = settings.noise
+    val weightCount = Network.weightCount(hidden, plastic, memory, noise)
     var cma: SepCma
     var bestTest = -1.0
     if (resume != null) {
@@ -145,7 +147,7 @@ fun evolveNetworks(settings: Settings, resume: File?) {
             println("Restarted with population ${cma.lambda} and sigma ${cma.sigma}")
         }
         require(cma.n == weightCount && cma.lambda == settings.population) {
-            "$cmaFile does not match --hidden and --population"
+            "$cmaFile does not match --hidden, --memory, --noise and --population"
         }
         File(dir, "args.txt").writeText(settings.format() + "\n")
         println("Resuming ${dir.path} at generation ${cma.generation}")
@@ -154,7 +156,11 @@ fun evolveNetworks(settings: Settings, resume: File?) {
         File(dir, "args.txt").writeText(settings.format() + "\n")
         log.writeText("generation,best,mean,best_size,mean_size,test,seconds,turns_per_second\n")
         cmaLog.writeText("generation,sigma,min_deviation,median_deviation,max_deviation\n")
-        cma = SepCma(weightCount, settings.population, settings.sigma)
+        val start = settings.start?.let { Network.parse(File(it).readText()).resized(hidden, plastic, memory, noise) }
+        cma = SepCma(weightCount, settings.population, settings.sigma, start?.weights ?: DoubleArray(weightCount))
+        if (start != null) {
+            println("Starting from ${settings.start}")
+        }
     }
     if (startOpponentLog(opponentLog, settings.opponents, cma.generation)) {
         bestTest = -1.0
@@ -169,7 +175,7 @@ fun evolveNetworks(settings: Settings, resume: File?) {
         val turnsBefore = evaluator.turns.sum()
         val seeds = List(settings.battlesPerOpponent) { random.nextLong() }
         val zs = List(cma.lambda) { DoubleArray(cma.n) { random.nextGaussian() } }
-        val networks = zs.map { Network(hidden, plastic, cma.candidate(it)) }
+        val networks = zs.map { Network(hidden, plastic, memory, noise, cma.candidate(it)) }
         val scores = evaluator.evaluateRobots(networks.map { networkRobot("evolved.EvolvedRobot", it) }, seeds)
         val fitness = DoubleArray(networks.size) { scores[it].average() }
         val best = fitness.indices.maxBy { fitness[it] }
@@ -177,7 +183,7 @@ fun evolveNetworks(settings: Settings, resume: File?) {
 
         var test = Double.NaN
         if (generation % settings.testEvery == 0 || generation == settings.generations - 1) {
-            val mean = Network(hidden, plastic, cma.mean.copyOf())
+            val mean = Network(hidden, plastic, memory, noise, cma.mean.copyOf())
             val testScores = evaluator.evaluateRobots(listOf(networkRobot("evolved.EvolvedRobot", mean)), testSeeds)[0]
             opponentLog.appendText("$generation,test," + testScores.joinToString(",") + "\n")
             test = testScores.average()

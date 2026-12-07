@@ -21,7 +21,11 @@ val SENSOR_NAMES = listOf(
     "distanceRemaining", "turnRemaining", "gunTurnRemaining", "radarTurnRemaining", "scanned", "scanAge",
     "enemy-gun", "enemy-radar", "enemy-body", "enemyDistance", "enemyVelocity", "enemyLateral", "enemyAdvancing",
     "enemyEnergy", "enemyEnergyDrop", "hitByBullet", "hitBearing", "hitWall", "hitRobot", "bulletHit", "bulletMissed",
-) + List(Network.MEMORY) { "memory$it" }
+)
+
+/** The names of the inputs of [network]: the sensors, the noise if any, and the memory. */
+fun inputNames(network: Network) =
+    SENSOR_NAMES + (if (network.noise) listOf("noise") else listOf()) + List(network.memory) { "memory$it" }
 
 /**
  * How much the first robot leads its target: for every shot, the angle between the bullet and the enemy and the angle
@@ -85,18 +89,19 @@ fun analyze(file: File, settings: Settings) {
     }
 
     val evaluator = Evaluator(settings.rounds, opponents)
-    val inputs = Network.INPUTS + 1
-    val ablated = (0 until Network.INPUTS).map { s ->
+    val inputs = network.inputs + 1
+    val names = inputNames(network)
+    val ablated = (0 until network.inputs).map { s ->
         val weights = network.weights.copyOf()
         for (j in 0 until network.hidden) {
             weights[j * inputs + 1 + s] = 0.0
         }
-        networkRobot("evolved.EvolvedRobot", Network(network.hidden, network.plastic, weights))
+        networkRobot("evolved.EvolvedRobot", network.withWeights(weights))
     }
     val scores = evaluator.evaluateRobots(listOf(networkRobot("evolved.EvolvedRobot", network)) + ablated, seeds)
     val full = scores[0].average()
     println(String.format(Locale.ROOT, "\nScore %.4f; the loss without each sensor:", full))
-    (0 until Network.INPUTS).sortedByDescending { full - scores[it + 1].average() }.forEach { s ->
-        println(String.format(Locale.ROOT, "%+8.4f  %s", scores[s + 1].average() - full, SENSOR_NAMES[s]))
+    (0 until network.inputs).sortedByDescending { full - scores[it + 1].average() }.forEach { s ->
+        println(String.format(Locale.ROOT, "%+8.4f  %s", scores[s + 1].average() - full, names[s]))
     }
 }
