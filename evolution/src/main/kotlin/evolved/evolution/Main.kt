@@ -71,6 +71,10 @@ class Settings(args: Array<String>) {
      * and `--plastic` with zero weights (see [Network.resized]).
      */
     val start = values["start"]
+    /** Splits the network into the movement and the gun with the radar, each evolved separately (see [Modules]). */
+    val modular = values.containsKey("modular")
+    /** A suffix of the name of the run directory, to tell runs apart (e.g. `modular`). */
+    val name = values["name"]
     val sigma = values["sigma"]?.toDouble() ?: 0.5
     /**
      * Restarts a resumed network run from its mean with `--sigma` and `--population`, as IPOP-CMA-ES does to leave a
@@ -84,6 +88,7 @@ class Settings(args: Array<String>) {
         require(brain == "program" || (novelty == 0 && hallEvery == 0 && islands == 1)) {
             "The network brain evolves without the novelty search, the hall of fame and islands"
         }
+        require(!modular || brain == "network") { "--modular needs --brain=network" }
         require(selection == "tournament" || selection == "lexicase") { "Unknown selection $selection" }
         require(novelty == 0 || selection == "lexicase") { "The novelty search works with the lexicase selection" }
         require(population % islands == 0) { "The population must divide into $islands islands" }
@@ -92,6 +97,10 @@ class Settings(args: Array<String>) {
     /** The arguments, so that a resumed run continues with the same settings. */
     fun format() = (values - "restart" + ("seed" to seed.toString())).entries.joinToString("\n") { "--${it.key}=${it.value}" }
 }
+
+/** A new run directory: the time it starts, then `--name`. */
+fun newRunDir(settings: Settings) =
+    File("runs/" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + (settings.name?.let { "-$it" } ?: ""))
 
 /** Fitness: the share of the total score the evolved robot takes, averaged over battles. Higher is better. */
 class Evaluator(private val rounds: Int, private val opponents: List<RobotEntry>, val turns: LongAdder = LongAdder()) {
@@ -257,7 +266,7 @@ fun main(args: Array<String>) {
     val testSeeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
     val islandSize = settings.population / settings.islands
 
-    val dir = resume ?: File("runs/" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")))
+    val dir = resume ?: newRunDir(settings)
     val log = File(dir, "fitness.csv")
     // The score share against each opponent: the mean of the population every generation and the champion candidate
     // whenever it is tested, to see against whom the evolution makes progress.

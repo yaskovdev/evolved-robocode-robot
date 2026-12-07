@@ -107,6 +107,11 @@ in 300-350 generations: the mean fitness stayed at the plateau of the run they c
 champion scored 61.14%, and it ignored the noise (the score does not change without it). Less noisy fitness did not
 help either: with 8 battles a generation instead of 5, the mean stayed at about 0.702 for 270 generations and no test
 beat the network it started from.
+`--modular` splits the network in two: the hidden units of the movement (moving, turning, maximum velocity, half the
+memory) and those of the gun with the radar (the rest), each output listening only to its own module, which every
+generation evolve with separate distributions of `--population` each: the candidates of one module fight with the mean
+of the other, so their scores differ only by what that module does. The saved network is an ordinary one, with zero
+weights between the modules. `--name=<suffix>` ends the name of the run directory with it.
 `--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
 the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
 targeting), and how much its score drops without each sensor.

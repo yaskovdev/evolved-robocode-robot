@@ -2,8 +2,6 @@ package evolved.evolution
 
 import evolved.brain.Network
 import java.io.File
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.Random
 import kotlin.math.exp
@@ -118,64 +116,87 @@ class SepCma(
  * Evolves the weights of a [Network] with [SepCma]: every generation `--population` networks around the mean of the
  * distribution fight the same battles, and the distribution moves towards the better ones. The mean is the network the
  * run bets on, so it is what gets tested and becomes the champion.
+ *
+ * With `--modular` the network is made of [Modules], each evolved by a [SepCma] of its own (cooperative coevolution):
+ * the `--population` candidates of each module fight with the means of the others, so the scores of a module's
+ * candidates differ only by what the module does.
  */
 fun evolveNetworks(settings: Settings, resume: File?) {
     val evaluator = Evaluator(settings.rounds, settings.opponents)
     val testSeeds = List(settings.testBattlesPerOpponent) { 1_000_000L + it }
-    val dir = resume ?: File("runs/" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")))
+    val dir = resume ?: newRunDir(settings)
     val log = File(dir, "fitness.csv")
     val opponentLog = File(dir, "opponents.csv")
-    val cmaLog = File(dir, "cma.csv")
     val state = File(dir, "state.txt")
-    val cmaFile = File(dir, "cma.txt")
     val hidden = settings.hidden
     val plastic = settings.plastic
     val memory = settings.memory
     val noise = settings.noise
     val weightCount = Network.weightCount(hidden, plastic, memory, noise)
-    var cma: SepCma
+    val modules = if (settings.modular) Modules(hidden, plastic, memory, noise) else null
+    val indices = modules?.indices ?: listOf(IntArray(weightCount) { it })
+    val names = if (modules != null) Modules.NAMES else listOf("")
+    val cmaFiles = names.map { File(dir, if (it.isEmpty() || it == Modules.NAMES[0]) "cma.txt" else "cma-$it.txt") }
+    val cmaLogs = names.map { File(dir, if (it.isEmpty() || it == Modules.NAMES[0]) "cma.csv" else "cma-$it.csv") }
+    val network = { parts: List<DoubleArray> ->
+        val weights = DoubleArray(weightCount)
+        for ((p, part) in parts.withIndex()) {
+            indices[p].forEachIndexed { k, index -> weights[index] = part[k] }
+        }
+        Network(hidden, plastic, memory, noise, weights)
+    }
+    var cmas: List<SepCma>
     var bestTest = -1.0
     if (resume != null) {
         bestTest = state.readLines().associate { it.substringBefore("=") to it.substringAfter("=") }.getValue("bestTest").toDouble()
-        cma = SepCma.parse(cmaFile.readText())
-        if (plastic && cma.n == Network.weightCount(hidden)) {
-            cma = cma.extended(weightCount - cma.n)
-            println("Made the network plastic: ${cma.n} weights")
+        cmas = cmaFiles.map { SepCma.parse(it.readText()) }
+        if (plastic && modules == null && cmas[0].n == Network.weightCount(hidden)) {
+            cmas = listOf(cmas[0].extended(weightCount - cmas[0].n))
+            println("Made the network plastic: ${cmas[0].n} weights")
         }
         if (settings.restart) {
-            cma = cma.restarted(settings.population, settings.sigma)
-            println("Restarted with population ${cma.lambda} and sigma ${cma.sigma}")
+            cmas = cmas.map { it.restarted(settings.population, settings.sigma) }
+            println("Restarted with population ${settings.population} and sigma ${settings.sigma}")
         }
-        require(cma.n == weightCount && cma.lambda == settings.population) {
-            "$cmaFile does not match --hidden, --memory, --noise and --population"
+        require(cmas.indices.all { cmas[it].n == indices[it].size && cmas[it].lambda == settings.population }) {
+            "${cmaFiles[0]} does not match --hidden, --memory, --noise, --modular and --population"
         }
         File(dir, "args.txt").writeText(settings.format() + "\n")
-        println("Resuming ${dir.path} at generation ${cma.generation}")
+        println("Resuming ${dir.path} at generation ${cmas[0].generation}")
     } else {
         dir.mkdirs()
         File(dir, "args.txt").writeText(settings.format() + "\n")
         log.writeText("generation,best,mean,best_size,mean_size,test,seconds,turns_per_second\n")
-        cmaLog.writeText("generation,sigma,min_deviation,median_deviation,max_deviation\n")
+        cmaLogs.forEach { it.writeText("generation,sigma,min_deviation,median_deviation,max_deviation\n") }
         val start = settings.start?.let { Network.parse(File(it).readText()).resized(hidden, plastic, memory, noise) }
-        cma = SepCma(weightCount, settings.population, settings.sigma, start?.weights ?: DoubleArray(weightCount))
+        cmas = indices.map { part ->
+            SepCma(part.size, settings.population, settings.sigma, DoubleArray(part.size) { start?.weights?.get(part[it]) ?: 0.0 })
+        }
         if (start != null) {
-            println("Starting from ${settings.start}")
+            println("Starting from ${settings.start}" + if (modules != null) " without the weights between the modules" else "")
         }
     }
-    if (startOpponentLog(opponentLog, settings.opponents, cma.generation)) {
+    if (startOpponentLog(opponentLog, settings.opponents, cmas[0].generation)) {
         bestTest = -1.0
     }
-    println("Run ${dir.path}, seed ${settings.seed}, ${cma.n} weights, ${Runtime.getRuntime().availableProcessors()} cores")
+    println(
+        "Run ${dir.path}, seed ${settings.seed}, ${cmas.sumOf { it.n }} weights" +
+            (if (modules != null) " (" + names.indices.joinToString(", ") { "${names[it]} ${cmas[it].n}" } + ")" else "") +
+            ", ${Runtime.getRuntime().availableProcessors()} cores"
+    )
     println("Opponents: ${settings.opponents.joinToString(", ")}")
 
-    while (cma.generation < settings.generations) {
-        val generation = cma.generation
+    while (cmas[0].generation < settings.generations) {
+        val generation = cmas[0].generation
         val random = Random(settings.seed * 1_000_003L + generation)
         val start = System.nanoTime()
         val turnsBefore = evaluator.turns.sum()
         val seeds = List(settings.battlesPerOpponent) { random.nextLong() }
-        val zs = List(cma.lambda) { DoubleArray(cma.n) { random.nextGaussian() } }
-        val networks = zs.map { Network(hidden, plastic, memory, noise, cma.candidate(it)) }
+        val means = cmas.map { it.mean.copyOf() }
+        val zs = cmas.map { cma -> List(cma.lambda) { DoubleArray(cma.n) { random.nextGaussian() } } }
+        val networks = cmas.indices.flatMap { p ->
+            zs[p].map { z -> network(means.mapIndexed { q, mean -> if (q == p) cmas[p].candidate(z) else mean }) }
+        }
         val scores = evaluator.evaluateRobots(networks.map { networkRobot("evolved.EvolvedRobot", it) }, seeds)
         val fitness = DoubleArray(networks.size) { scores[it].average() }
         val best = fitness.indices.maxBy { fitness[it] }
@@ -183,7 +204,7 @@ fun evolveNetworks(settings: Settings, resume: File?) {
 
         var test = Double.NaN
         if (generation % settings.testEvery == 0 || generation == settings.generations - 1) {
-            val mean = Network(hidden, plastic, memory, noise, cma.mean.copyOf())
+            val mean = network(means)
             val testScores = evaluator.evaluateRobots(listOf(networkRobot("evolved.EvolvedRobot", mean)), testSeeds)[0]
             opponentLog.appendText("$generation,test," + testScores.joinToString(",") + "\n")
             test = testScores.average()
@@ -201,18 +222,25 @@ fun evolveNetworks(settings: Settings, resume: File?) {
         log.appendText(
             "$generation,${fitness[best]},${fitness.average()},,,${if (test.isNaN()) "" else test},$seconds,$turnsPerSecond\n"
         )
-        cma.update(zs, fitness)
-        val deviations = cma.deviations().sorted()
-        cmaLog.appendText("$generation,${cma.sigma},${deviations.first()},${deviations[deviations.size / 2]},${deviations.last()}\n")
+        var offset = 0
+        for ((p, cma) in cmas.withIndex()) {
+            cma.update(zs[p], fitness.copyOfRange(offset, offset + cma.lambda))
+            offset += cma.lambda
+            val deviations = cma.deviations().sorted()
+            cmaLogs[p].appendText(
+                "$generation,${cma.sigma},${deviations.first()},${deviations[deviations.size / 2]},${deviations.last()}\n"
+            )
+        }
         println(
             String.format(
-                Locale.ROOT, "gen %d: best %.4f mean %.4f sigma %.4f%s (%.1f s, %.0f turns/s)",
-                generation, fitness[best], fitness.average(), cma.sigma,
+                Locale.ROOT, "gen %d: best %.4f mean %.4f sigma %s%s (%.1f s, %.0f turns/s)",
+                generation, fitness[best], fitness.average(),
+                cmas.joinToString("/") { String.format(Locale.ROOT, "%.4f", it.sigma) },
                 if (test.isNaN()) "" else String.format(Locale.ROOT, " test %.4f", test), seconds, turnsPerSecond,
             )
         )
-        cmaFile.writeAtomically(cma.format())
-        state.writeAtomically("generation=${cma.generation}\nbestTest=$bestTest\n")
+        cmas.forEachIndexed { p, cma -> cmaFiles[p].writeAtomically(cma.format()) }
+        state.writeAtomically("generation=${cmas[0].generation}\nbestTest=$bestTest\n")
     }
     println("Best test fitness $bestTest, champion in ${dir.path}/champion.network")
 }

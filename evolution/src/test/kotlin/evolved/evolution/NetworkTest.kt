@@ -96,4 +96,35 @@ class NetworkTest {
         }
         assertEquals(runs[0], runs[1])
     }
+
+    @Test
+    fun `the modules of a modular network do not affect each other's outputs`() {
+        val random = Random(1)
+        val modules = Modules(hidden = 7, plastic = true, memory = 5, noise = true)
+        val all = modules.indices.flatMap { it.toList() }
+        assertEquals(all.size, all.toSet().size, "the modules share weights")
+        val movementOutputs = setOf(0, 1, 4) + (Network.ACTIONS until Network.ACTIONS + 2)
+        for (module in modules.indices.indices) {
+            val weights = DoubleArray(Network.weightCount(7, true, 5, true))
+            all.forEach { weights[it] = random.nextGaussian() }
+            val changed = weights.copyOf()
+            modules.indices[module].forEach { changed[it] += random.nextGaussian() }
+            val outputs = listOf(weights, changed).map { w ->
+                val network = Network(7, true, 5, true, w)
+                val trace = DoubleArray(network.traceCount())
+                val out = DoubleArray(network.outputs)
+                // Only the first turn: later the shared modulating unit lets each module learn as fast as both say.
+                val input = Random(2)
+                network.forward(DoubleArray(network.inputs) { input.nextDouble() * 2 - 1 }, DoubleArray(7), out, trace,
+                    DoubleArray(network.traceCount()))
+                out
+            }
+            for (o in 0 until Network.ACTIONS + 5) {
+                val inModule = (o in movementOutputs) == (module == Modules.MOVEMENT)
+                if (!inModule) {
+                    assertEquals(outputs[0][o], outputs[1][o], "output $o changed with the weights of module $module")
+                }
+            }
+        }
+    }
 }
