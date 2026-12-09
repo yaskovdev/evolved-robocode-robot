@@ -114,7 +114,9 @@ of the other, so their scores differ only by what that module does. The saved ne
 weights between the modules. `--name=<suffix>` ends the name of the run directory with it. From zero (plastic, noise,
 8 memory units, 16 hidden, population 100 per module) it did not beat the same network evolved whole (population 200,
 the same battles a generation): by generation 1300 its mean fitness was 0.573 against 0.582, and its best test (0.588)
-came at generation 800 and was never beaten, so it was stopped.
+came at generation 800 and was never beaten, so it was stopped. The whole network from zero, run on to compare, stalled too: its best test
+(0.638) came at generation 2220 and was not beaten in the next 520 generations (mean fitness about 0.605), far below
+the plastic champion's lineage (0.7294), which started from a network evolved without noise and memory.
 `--analyze=<network>` shows what a network does: its behaviour against each opponent, including the lead slope (how
 the angle of its shots to the enemy follows the angle of linear targeting: 0 aims at the enemy, 1 leads like linear
 targeting), and how much its score drops without each sensor.
